@@ -1,0 +1,238 @@
+# Design decisions
+
+Log of all methodological and design decisions for the paper follow-up.
+Every decision gets an ID, is never deleted, and is superseded by a new entry
+if it changes (`Superseded by: D-xx`). Open questions get an `O-xx` ID and move
+to a `D-xx` entry once decided. Lines marked `TODO: confirm` still need Simon's confirmation.
+
+Context (thesis, primary sample, n = 100, Kimi K2.6):
+- 47/100 raw `auto_success`, 55/100 `auto_success_with_vision`, 63/100 after manual
+  verification of the `auto_success=False` runs only (16 recovered).
+- 63/74 = 85.14 % cleaned in-scope rate; 26 excluded (12 Sourcepoint dual-iframe via the
+  agent's own abort code `SOURCEPOINT_FIRST_LAYER_NO_REJECT`, 11 blocked/inaccessible, 3 pay-or-consent).
+- The 47 raw positives were never re-verified by hand. In the 10-site CMP subset,
+  usercentrics.com was a confirmed false positive.
+- Cross-model raw signal: Kimi 47 %, Gemma 31B 26 %, Gemma 26B 18 %.
+- Update 2026-12-12: the paper repeats ALL runs, so these thesis results are not reused for
+  the paper's numbers (see D-07). They remain context and motivation only.
+
+## Test set v2: decided
+
+## D-01: Keep the 74 in-scope sites
+- Status: Superseded by: D-07 (2026-12-12).
+- Date: 2026-12-12
+- Decision: keep all 74 (63 successes + 11 in-scope failures), add 26 new sites, mixing allowed.
+- Reason: agreed with Thomas and Clemens; avoids cherry-picking.
+- Alternatives rejected: replacing all 100; keeping only the 63 successes.
+- Open consequences: results must be split by origin (old/new). The 74 were never screened
+  with the v2 criteria, and their in-scope status rests partly on unverified raw positives (see O-05, O-06).
+
+## D-02: Five screening criteria, fixed before screening
+- Date: 2026-12-12
+- Decision: a candidate enters the set only if all five hold:
+  1. Page loads without CAPTCHA or block under the standard English-language persona.
+  2. A consent banner is visible.
+  3. Not a Sourcepoint dual-iframe setup.
+  4. Free decline path exists (not pay-or-consent).
+  5. Controls not inside a closed shadow root.
+- Reason: the criteria mirror the three thesis exclusion groups (blocked, Sourcepoint, pay-or-consent)
+  plus two known architectural limits (no banner, closed shadow DOM). Fixing them before
+  screening prevents tuning the set toward expected outcomes.
+- Alternatives rejected: deciding case by case during screening. TODO: confirm.
+- Open consequences: criteria 3 and 4 need an operational definition before screening (O-01, O-02).
+
+## D-03: "Essential cookies only" stays in the set as a failure
+- Date: 2026-12-12
+- Decision: interfaces whose only non-accept option is "essential/necessary only" are kept,
+  count as failures, and get a separate label.
+- Reason: the system prompt only accepts decline actions, so these are genuine failures of
+  the current design, not out-of-scope sites; excluding them would inflate the success rate.
+- Alternatives rejected: excluding them as out of scope; counting them as successes. TODO: confirm.
+- Open consequences: the label must be assigned during screening, before any agent run.
+
+## D-04: Screening must not depend on agent outcomes
+- Date: 2026-12-12
+- Decision: screening uses only browser observations (navigation result, DOM, screenshot);
+  the agent and the main LLM are never run on candidates. The screening tooling makes no LLM calls.
+- Reason: otherwise the selection would be conditioned on the dependent variable.
+- Alternatives rejected: excluding sites after a trial agent run (as done implicitly in the thesis,
+  where the Sourcepoint group was identified via the agent's abort code).
+- Open consequences: the 26 thesis exclusions were partly outcome-based, the 26 new sites will be
+  screened a priori. This asymmetry must be stated in the paper (see O-05).
+- Update 2026-12-12 (D-07): with a fresh, uniformly screened set the old/new asymmetry no longer
+  exists in the paper sample. The outcome-based exclusions remain a limitation of the thesis only.
+
+## D-05: Screen in the same environment as the evaluation
+- Date: 2026-12-12
+- Decision: screening uses the same browser persona as extract-dom/test_rule (headless Chrome,
+  1920x1080, Chrome 124 user agent, `en-US` language headers, `AutomationControlled` disabled)
+  and the same machine/network as the later evaluation run.
+- Reason: blocking, CAPTCHAs and banner variants depend on IP geolocation and fingerprint;
+  a site that passes screening elsewhere can still be blocked during evaluation.
+- Alternatives rejected: screening manually in a regular desktop browser. TODO: confirm.
+- Open consequences: the concrete machine and network are still open (O-04).
+
+## D-06: Same filters as the thesis; all old URLs removed from the candidates
+- Status: Amended 2026-12-12 by D-07 (old-URL exclusion removed, see below).
+- Date: 2026-12-12
+- Decision: candidates come from today's CoM failure list, ordered by reported frequency (top-down),
+  with the thesis filters of `evaluation/top_reported_websites_gatherer.py`: no commented entries,
+  valid public host, `BLOCKED_HOSTS` (unsupported dpgmedia hosts, dual-iframe heise.de/spiegel.de).
+  ~~All 100 thesis URLs, including the 26 excluded ones, are removed from the candidates.~~
+- Reason: keeps the sampling procedure comparable to the thesis; ~~excluded sites must not
+  re-enter through the back door.~~
+- Alternatives rejected: a new sampling frame (e.g. Tranco top list). TODO: confirm.
+- Open consequences: a dated raw snapshot of the failure list is stored so the ranking is reproducible.
+- Amendment 2026-12-12 (D-07): the filters and the dated snapshot stay. The step that removes
+  the 100 thesis URLs is dropped: thesis sites compete like any other site and enter the set if
+  they rank high enough and pass screening. Overlap with the thesis sample is recorded as an
+  informational column (`in_thesis_sample`, plus the thesis label: in scope / excluded and why),
+  never as an exclusion.
+
+## D-07: Fresh, uniformly screened set of 100 sites
+- Date: 2026-12-12
+- Status: TODO: confirm with Thomas and Clemens (D-01 was agreed with them).
+- Decision: the paper sample is the top 100 sites from today's CoM failure list (top-down, same
+  filters as D-06), each screened a priori with the five criteria of D-02. Candidates are screened
+  in rank order until 100 have passed. Supersedes D-01 (keep 74, add 26).
+- Reason: the paper repeats all runs, so no thesis result is carried over and there is no reason
+  to keep the thesis sample split. A single, uniform procedure removes the old/new asymmetry
+  (thesis exclusions partly outcome-based, D-04) and the drift problem of sites classified
+  in August 2026 (e.g. vg.no now shows pay-or-consent, see O-06).
+- Alternatives rejected: D-01 (keep 74 + add 26 new); re-running the unchanged thesis 100
+  (would keep 26 known out-of-scope sites and the outcome-based classification).
+- Open consequences: thesis and paper numbers are not directly comparable; the overlap column
+  (D-06 amendment) allows a descriptive comparison on the shared sites only. Tie-breaking at
+  the cut-off (O-03), same-operator variants (O-08, resolved by D-08) and the system freeze (O-09) must be settled
+  before screening starts. The screening funnel becomes a reported result (O-12).
+
+## D-08: At most one site per operator
+- Date: 2026-12-12
+- Decision: candidates are deduplicated by operator before screening: registrable domain
+  (eTLD+1), then same second-level label across TLDs, then a documented manual mapping.
+  The highest-ranked site of each group is kept.
+- Reason: same-operator sites share consent implementations and rules; counting them
+  separately makes observations non-independent and weights single patterns repeatedly.
+- Alternatives rejected: keeping all variants (host rule only); grouping in the analysis only.
+- Open consequences: goes deeper into the failure list than pure top-down; number of
+  removed candidates is reported in the screening funnel. Resolves O-08.
+- TODO: confirm with Thomas and Clemens.
+
+## Test set v2: still open (decide before building)
+
+## O-01: How to detect "Sourcepoint dual-iframe" automatically
+- Candidate markers: `iframe[id^="sp_message_iframe"]`, frame URLs on `privacy-mgmt.com`,
+  `window._sp_` / `window._sp_queue`, `sp_message_container` in the main frame.
+- Note: Sourcepoint as such is not the limit. In the thesis, vg.no and msn.com (Sourcepoint)
+  succeeded via a first-layer reject button; only Sourcepoint without a first-layer reject
+  failed (`SOURCEPOINT_FIRST_LAYER_NO_REJECT`). Recommendation: criterion 3 = Sourcepoint marker
+  present AND no reject control in the first-layer Sourcepoint frame.
+
+## O-02: What counts as a "free decline path"
+- First layer only, or also via the settings page?
+- Note: the agent can use `OPEN_OPTIONS` + `SAVE_CONSENT` (granular strategy), so a decline
+  path in the settings is reachable for non-Sourcepoint CMPs. Recommendation: first layer OR
+  settings page, except for Sourcepoint, where only the first layer counts (consistent with O-01).
+
+## O-03: Maximum number of candidates and tie-breaking
+- How many candidates to screen at most, and how to break ties in reported frequency.
+- Recommendation: screen top-down until 100 pass (was 26 under D-01), but screen the whole tie group at the cut-off
+  and break the tie by a documented rule (e.g. list order on the snapshot page or a seeded random draw).
+
+## O-04: Which machine and network to screen on
+- Must equal the machine/network of the v2 evaluation run (D-05).
+
+## O-05: Screen the 74 kept sites with the same criteria?
+- Status: obsolete for the paper's numbers (2026-12-12, D-07). There are no kept sites anymore:
+  every site in the paper sample, including any thesis site that ranks high again, is screened
+  a priori with the same criteria.
+- Added 2026-12-12. The 74 were classified via agent runs and manual review, not via
+  the v2 criteria, and the sites may have changed since August 2026.
+- Recommendation: run the identical screening on all 100 final sites, blind to thesis outcomes.
+  D-01 still keeps all 74; screening failures among them are reported as a separate label and
+  enable a sensitivity analysis (in-scope rate with and without them).
+
+## O-06: Re-verify the 47 raw positives
+- Status: obsolete for the paper's numbers (2026-12-12, D-07). The thesis positives are not
+  reused, so re-verifying them only matters for the thesis itself. The underlying problem
+  (one-sided verification) carries over to the new runs and is handled in O-10.
+- Added 2026-12-12. A raw positive can be a false positive when no banner was ever
+  shown (block page, geo-variant): the audit heuristics then report "dismissed".
+  usercentrics.com shows this happens.
+- Recommendation: decide whether to verify all 47 (or a documented random sample) by hand,
+  using the stored run logs and the v2 screening screenshots.
+
+- Evidence (smoke test 2026-12-12, `screen_sites.js`): vg.no, counted as a manually verified
+  success in the thesis, today shows a first-layer "Avvis personlig tilpassede annonser" button
+  labeled "Betalt tjeneste" (paid service, 49 kr/month), i.e. pay-or-consent. Whether it looked
+  like this in August 2026 is unknown.
+
+## O-07: How to match old URLs against new candidates
+- Status: obsolete for the paper's numbers (2026-12-12, D-07). Old URLs are no longer excluded,
+  so the matching rule no longer decides set membership. The same host key is only reused to
+  fill the informational `in_thesis_sample` column. Deduplicating repeated hosts within the new
+  list (keep the highest-ranked entry) still applies.
+- Added 2026-12-12. Proposal used by `evaluation/testset_v2/build_candidates.py`:
+  compare by host, case-insensitive, ignoring a leading `www.`; duplicates of the same host
+  on the failure list keep only the highest-ranked entry.
+
+## O-08: Same operator, different host
+- Status: resolved by D-08 (2026-12-12).
+- Added 2026-12-12. The current list ranks e.g. amazon.nl, amazon.es, ebay.com and
+  learn.microsoft.com high; the thesis set already contains amazon.de/.co.uk/.fr, ebay.de/.co.uk
+  (blocked) and www/account.microsoft.com. Host matching (O-07) keeps them as new candidates,
+  although they likely share the CMP and the rule.
+- Options: keep (pure host rule, simplest to justify) or exclude same-operator variants
+  (requires a documented operator mapping). Decide before screening.
+- Still open under D-07: the question now concerns variants within the new top 100 itself
+  (e.g. amazon.de and amazon.nl both ranking high), not variants of thesis sites.
+
+## O-09: System freeze for the paper runs
+- Date: 2026-12-12
+- Question: which code version is used for all paper runs, and which known issues are fixed before it.
+- Proposal: tag the exact commit before the first paper run (e.g. `paper-runs-v1`) and record the
+  model identifiers, endpoints and sampling settings (temperature 1.0) next to it. Decide in advance,
+  one by one, whether these known issues are fixed:
+  - Harness fault "Execution context was destroyed" in `test_rule.js` (5 thesis false negatives).
+  - 800x600 viewport (no `defaultViewport` despite `--window-size=1920,1080`).
+  - "Essential cookies only" handling (the prompt only accepts decline actions; a fix would
+    change the meaning of the D-03 label).
+  - Logged model string `openai/natai/kimi-k2.5` vs. the reported name "Kimi K2.6".
+- Depends on / blocks: the screening persona must match the frozen system (D-05). If the
+  viewport is fixed, screening must use the fixed viewport, so O-09 must be decided before screening.
+
+## O-10: Symmetric manual verification by design
+- Date: 2026-12-12
+- Question: which runs are verified by hand, and with which protocol.
+- Context: in the thesis only `auto_success=False` runs were re-examined, so verification could only
+  raise the success rate (16 recovered), while false positives among the 47 raw positives
+  (cf. usercentrics.com) stayed undetected.
+- Options: verify all runs; or verify a stratified random sample of successes AND failures,
+  drawn before looking at the results, with the same protocol for both.
+- Proposal: fix the protocol beforehand (what counts as "works", e.g. banner gone and decline
+  stored, checked in a fresh browser with the generated rule) and report agreement between
+  raw signal, vision signal and manual verdict.
+
+## O-11: Repeated runs per site
+- Date: 2026-12-12
+- Question: one run per site and model, or k runs?
+- Context: sampling is stochastic (temperature 1.0), so a single run per site gives no estimate
+  of run-to-run variance.
+- Options: k = 1 (thesis setup, cheapest); k = 3 with per-site success rate or majority vote;
+  k = 3 only for a random subset. Cost scales with k and enters RQ6 (resource demand).
+
+## O-12: Screening funnel as a reported result
+- Date: 2026-12-12
+- Question: how the screening outcome is reported.
+- Proposal: report a funnel from all ranked candidates to the final 100, with counts per criterion.
+  Record every criterion for every screened site (not only the first failing one), report both
+  the first-fail funnel (criteria in the fixed D-02 order) and the multi-label counts, plus the
+  number of "essential only" sites (D-03) and the tie handling at the cut-off (O-03).
+
+## Environment facts relevant for D-05
+- Added 2026-12-12. The browser tools set `--window-size=1920,1080` but no
+  `defaultViewport`, so pages render in Puppeteer's default 800x600 viewport (visible in all
+  screenshots). The screening script keeps this on purpose to match the evaluation.
+- Puppeteer's Chrome is only installed inside WSL; screening and evaluation must both run there.
+- www.cookiebot.com (default URL in `main.py`, few-shot example) returns HTTP 403 from this
+  environment as of 2026-12-12.
