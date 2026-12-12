@@ -1,4 +1,3 @@
-const puppeteer = require("puppeteer");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -9,6 +8,8 @@ const SETTINGS_TERMS_REGEX = require("../../src/utils/settings_buttons_terms");
 const waitForCmpUi = require("../../src/utils/wait_for_cmp_ui.js");
 const findCorrectFrame = require("../../src/tools/extract-dom/frame_matcher.js");
 const extractFromFrame = require("../../src/tools/extract-dom/frame_extractor");
+//shared browser persona (D-16), identical to extract-dom, test_rule and analyze_screenshot
+const { launchBrowser, applyPersona, buildPersona, parseChromeVersion, startPersonaEvidence } = require("../../src/utils/browser_persona");
 
 //---------------------------------------------------------------------------------
 //IMPORTANT!!!!
@@ -24,14 +25,6 @@ const extractFromFrame = require("../../src/tools/extract-dom/frame_extractor");
 //---------------------------------------------------------------------------------
 
 const PER_SITE_TIMEOUT_MS = 180000; //3min hard guard per site
-
-//Browser persona (D-05). Viewport 1920x1080 is set explicitly via defaultViewport (D-14):
-//the thesis tools only pass --window-size, which leaves Puppeteer's default 800x600 viewport.
-const PERSONA = {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    acceptLanguage: "en-US,en;q=0.9",
-    viewport: { width: 1920, height: 1080 }
-};
 
 //IP lookup for the screening environment log (D-13). Only country and ISP are stored, never the IP itself.
 const IP_LOOKUP_URL = "https://ipinfo.io/json";
@@ -315,26 +308,7 @@ async function collectPageMarkers(page, httpStatus) {
 }
 
 /**
- * Launches a fresh headless browser with the same launch arguments as extract-dom/test_rule,
- * plus the explicit 1920x1080 viewport of D-14.
- */
-async function launchBrowser() {
-    return puppeteer.launch({
-        headless: true,
-        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || null,
-        defaultViewport: PERSONA.viewport,
-        args: [
-            "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-blink-features=AutomationControlled",
-            "--window-size=1920,1080",
-            "--lang=en-US,en"
-        ]
-    });
-}
-
-/**
- * Screens exactly one site in a fresh browser with the persona of D-05 and the viewport of D-14.
+ * Screens exactly one site in a fresh browser with the shared persona (D-05, D-14, D-16).
  *
  * @param {string} url - URL of the site to screen
  * @param {string} screenshotDir - directory for the screenshot used in the manual verdict
@@ -352,6 +326,7 @@ async function screenSite(url, screenshotDir, corpus) {
         markers: null,
         inspectedFrames: [],
         shadowRoots: null,
+        persona: null,
         screenshotPath: null,
         durationSeconds: null
     };
@@ -362,19 +337,9 @@ async function screenSite(url, screenshotDir, corpus) {
 
     try {
         const page = await browser.newPage();
-        await page.setUserAgent(PERSONA.userAgent);
-        await page.setExtraHTTPHeaders({
-            "Accept-Language": PERSONA.acceptLanguage
-        });
-
-        await page.evaluateOnNewDocument(() => {
-            Object.defineProperty(navigator, "language", {
-                get: function() { return "en-US"; }
-            });
-            Object.defineProperty(navigator, "languages", {
-                get: function() { return ["en-US", "en"]; }
-            });
-        });
+        await applyPersona(page);
+        //records the request headers the browser actually sends and what the page sees in navigator
+        const personaEvidence = await startPersonaEvidence(page);
 
         try {
             console.error(`Navigating to ${url}...`);
@@ -388,6 +353,7 @@ async function screenSite(url, screenshotDir, corpus) {
             record.navigation.error = err.message;
         }
         record.navigation.finalUrl = page.url();
+        record.persona = await personaEvidence.finish();
 
         if (record.navigation.ok) {
             const waitResult = await waitForCmpUi(page, CMP_SELECTORS_MAP);
@@ -629,9 +595,7 @@ function reviewSheetRow(order, record) {
 async function collectEnvironment() {
     const environment = {
         chromeVersion: null,
-        configuredUserAgent: PERSONA.userAgent,
-        acceptLanguage: PERSONA.acceptLanguage,
-        viewport: PERSONA.viewport,
+        persona: null,
         publicIp: { service: IP_LOOKUP_URL, country: null, isp: null, error: null }
     };
 
@@ -639,6 +603,8 @@ async function collectEnvironment() {
         const browser = await launchBrowser();
         environment.chromeVersion = await browser.version();
         await browser.close();
+        //configured persona; what the browser actually sends is logged per site in signals.jsonl (persona)
+        environment.persona = buildPersona(parseChromeVersion(environment.chromeVersion));
     } catch (err) {
         environment.chromeVersion = `error: ${err.message}`;
     }

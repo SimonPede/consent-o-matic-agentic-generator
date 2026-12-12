@@ -45,8 +45,10 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
   (`src/utils/settings_buttons_terms.js`) or LLM fallback (`llm_fallback.js`, uses `LLM_FALLBACK_NAME`)
   -> `settings_extractor` (click + DOM diff). Selector/word lists live in `src/utils/*.js`;
   `src/utils/observatory-corpus/` is MPL-2.0 (Consent Observatory).
-- All browser scripts share the same persona: headless Chrome, 1920x1080, Chrome 124 UA,
-  `en-US` language/Accept-Language, `AutomationControlled` disabled.
+- All browser scripts use the shared persona in `src/utils/browser_persona.js` (D-16):
+  `launchBrowser()` + `applyPersona(page)`; user agent and client hints derived from the installed
+  Chrome (Puppeteer 24.40.0 --> Chrome 146), Windows platform claim, 1920x1080 viewport, `en-US`.
+  The thesis runs used a hardcoded Chrome 124 UA and an 800x600 viewport (T-01).
 - Logging: `src/utils/run_logger.py::log_run` writes `data/logs/runs/<ts>_<host>.json` and appends
   to `data/logs/evaluation_summary.csv` (columns incl. auto_success, auto_success_with_vision,
   strategy_type, abort_code, error_history, final_rule).

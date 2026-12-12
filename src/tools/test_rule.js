@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
-const puppeteer = require("puppeteer");
+//shared browser persona (D-16): launch args, 1920x1080 viewport, UA + client hints derived from the installed Chrome
+const { launchBrowser, applyPersona } = require("../utils/browser_persona");
 const CMP_SELECTORS_MAP = require("../utils/cmp_selectors_map");
 const waitForCmpUi = require("../utils/wait_for_cmp_ui");
 const WORD_BOX_TRIGGERS = require("../utils/observatory-corpus/word_box_triggers");
@@ -568,19 +569,8 @@ async function runEngineInFrame(targetFrame, rule) {
 async function runTest(rule) {
 	console.error("Starting CoM Test Engine...");
 
-	//browser gets initiated exactly as in extract_dom.js
-	const browser = await puppeteer.launch({
-	    headless: true, //users the more modern headless mode (instead of "shell") --> harder to detect as a bot
-        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || null,
-		args: [
-			"--no-sandbox", //important for WSL/Linux
-			"--disable-setuid-sandbox", //important for WSL/Linux
-			"--disable-blink-features=AutomationControlled", //when chrome is not controlled by an actual user it sets navigator.webdriver = true.
-			//CMPs can detect that and block the banner or nerver render it
-			"--window-size=1920,1080", //unsure if really necessary, but ensures that puppeteer launches desktop version
-			"--lang=en-US,en"
-		]
-	});
+	//browser gets initiated exactly as in extract_dom.js (shared persona, D-16)
+	const browser = await launchBrowser();
 
     // Optional non-headless debugging environment configuration:
     // const browser = await puppeteer.launch({
@@ -590,25 +580,12 @@ async function runTest(rule) {
     //     args: ["--start-maximized"]
     // });
 	const page = await browser.newPage();
-
-	await page.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-	await page.setExtraHTTPHeaders({
-		"Accept-Language": "en-US,en;q=0.9"
-	});
+	await applyPersona(page);
 
 	//Some CMP pages ship a strict Content Security Policy (CSP) that blocks inline scripts.
 	//ConsentEngine is injected later via addScriptTag({ content: ... }), so bypass CSP
 	//here to ensure Puppeteer can add the engine bundle into the target frame.
 	await page.setBypassCSP(true);
-
-	await page.evaluateOnNewDocument(() => {
-		Object.defineProperty(navigator, "language", {
-			get: function() { return "en-US"; }
-		});
-		Object.defineProperty(navigator, "languages", {
-			get: function() { return ["en-US", "en"]; }
-		});
-	});
 
 	let engineErrors = [];
 	let catchNextError = false;

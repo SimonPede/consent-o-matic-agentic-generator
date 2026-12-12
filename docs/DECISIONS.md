@@ -222,6 +222,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   system freeze, O-09); otherwise screening and evaluation diverge. Partially resolves O-09.
 - Implementation: `screen_sites.js` sets `defaultViewport: 1920x1080` (screenshots verified at
   1920x1080). extract-dom, test_rule and analyze_screenshot are unchanged (still 800x600).
+- Update 2026-12-12 (D-16): all four browser scripts now use the shared persona module and
+  therefore the same 1920x1080 viewport.
 
 ## D-15: Every criterion is logged for every screened site
 - Date: 2026-12-12
@@ -239,6 +241,38 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   `manual_verdict`/`manual_checked_at` columns per criterion, filled in by hand. Manual check is
   always required for criterion 4 (D-11) and for criterion 3 when a Sourcepoint marker is present
   (D-10); also whenever the automated signals are inconclusive. TODO: confirm.
+
+## D-16: One shared browser persona for screening and agent tools
+- Date: 2026-12-12
+- Decision: the browser persona is one shared config, `src/utils/browser_persona.js`, used by
+  `screen_sites.js`, `extract-dom/main.js`, `test_rule.js` and `analyze_screenshot.js`:
+  - user agent derived from the installed Chrome version (reduced format `Chrome/<major>.0.0.0`),
+  - matching client hints (`Sec-CH-UA` brands Chromium/Google Chrome with the same major,
+    `Sec-CH-UA-Platform` "Windows", full version list = installed version) and `navigator.platform` "Win32",
+  - no "HeadlessChrome" in the user agent or the brand list,
+  - viewport 1920x1080 (D-14), `Accept-Language: en-US,en;q=0.9`, `navigator.language(s)` en-US,
+  - unchanged launch arguments (`--disable-blink-features=AutomationControlled` etc.).
+  The platform claim stays Windows 10 x64, as in the thesis user agent (confirmed by Simon,
+  2026-12-12; the real OS is Linux/WSL, claiming Linux would have been a second persona change).
+- Reason: the thesis tools sent a hardcoded Chrome 124 user agent while the browser reported
+  146 in its client hints and `navigator.userAgentData`, an internally inconsistent fingerprint
+  (T-01). Controlled check on 2026-12-12, same machine and network within minutes:
+  www.cookiebot.com returned HTTP 403 twice with the old persona and HTTP 200 twice (Usercentrics
+  banner visible) with the new one.
+- Alternatives rejected: updating the hardcoded user agent by hand (drifts with every Chrome
+  update); a stealth plugin (extra dependency, opaque changes); no override at all (sends
+  "HeadlessChrome").
+- Open consequences: agent tool code changed, so the paper runs differ from the thesis runs in
+  persona and viewport (part of the system freeze, O-09). Larger screenshots go to the vision
+  model. The Chrome version is pinned by the Puppeteer version (24.40.0 --> 146.0.7680.153) and
+  must be identical in screening and evaluation. Other headless fingerprints (WebGL renderer,
+  fonts, missing plugins) are not addressed.
+- Implementation: `screen_sites.js` logs per site what the browser actually sends
+  (`persona.requestHeaders`: raw headers of the document request via the DevTools protocol;
+  `persona.navigator`: user agent, platform, brands, high-entropy hints, webdriver, viewport;
+  `persona.containsHeadlessChrome`), and the configured persona in `run_meta.json`.
+  Verified on cookiebot.com, vg.no and w3schools.com: user agent, `Sec-CH-UA` and
+  `navigator.userAgentData` all report 146, platform Windows, no "headless", viewport 1920x1080.
 
 ## Test set v2: still open (decide before building)
 
@@ -359,6 +393,24 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   the first-fail funnel (criteria in the fixed D-02 order) and the multi-label counts, plus the
   number of "essential only" sites (D-03) and the tie handling at the cut-off (O-03).
 
+## Threats to validity (thesis)
+
+## T-01: Inconsistent browser persona in the thesis runs
+- Date: 2026-12-12
+- Finding: all thesis runs (tag `thesis-submission-v1.0`, Puppeteer 24.40.0, i.e. Chrome
+  146.0.7680.153) sent a hardcoded Chrome 124 user agent, while `Sec-CH-UA` and
+  `navigator.userAgentData` reported 146. The viewport was Puppeteer's default 800x600, not
+  1920x1080.
+- Evidence: www.cookiebot.com, 2026-12-12: HTTP 403 with the thesis persona, HTTP 200 with the
+  consistent persona of D-16 (2 runs each, same network).
+- Possible impact: some of the 11 sites excluded as blocked/inaccessible, and some
+  `NO_BANNER_DETECTED` aborts, may be artifacts of the persona rather than properties of the
+  sites; the small viewport may have changed banner layouts. Not quantified: the 11 sites were
+  not re-tested with both personas.
+- Handling: stated as a threat to validity of the thesis results; the paper runs use D-16.
+  Re-testing the 11 blocked sites with both personas (screening script only, no agent) would
+  quantify it. See O-09.
+
 ## Environment facts relevant for D-05
 - Added 2026-12-12. The browser tools set `--window-size=1920,1080` but no
   `defaultViewport`, so pages render in Puppeteer's default 800x600 viewport (visible in all
@@ -370,3 +422,4 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Added 2026-12-12. The installed Chrome is 146.0.7680.153, but all tools send a Chrome 124 user
   agent. Client hints (`Sec-CH-UA`) still report 146, so the persona is internally inconsistent
   and detectable by bot protection. Relevant for the system freeze (O-09).
+  Update 2026-12-12: resolved by D-16; thesis impact recorded as T-01.

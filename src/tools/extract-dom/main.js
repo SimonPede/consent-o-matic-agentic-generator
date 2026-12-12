@@ -1,4 +1,5 @@
-const puppeteer = require("puppeteer");
+//shared browser persona (D-16): launch args, 1920x1080 viewport, UA + client hints derived from the installed Chrome
+const { launchBrowser, applyPersona } = require("../../utils/browser_persona");
 const diff = require("diff");
 const fs = require("fs");
 const path = require("path");
@@ -112,33 +113,10 @@ function normalizeText(text) {
 async function extractStructuredDom(url) {
     try {
         console.error("puppeteer-browser is getting started...");
-        const browser = await puppeteer.launch({
-            headless: true, //users the mor modern headless mode (instead of "shell") --> harder to detect as a bot
-            executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || null, //helpful for the docker image
-            args: [
-                "--no-sandbox", //important for WSL/Linux
-                "--disable-setuid-sandbox", //important for WSL/Linux
-                "--disable-blink-features=AutomationControlled", //when chrome is not controlled by an actual user it sets navigator.webdriver = true.
-                //a website can detect that and block the banner or nerver render it
-                "--window-size=1920,1080", //ensures that puppeteer launches desktop version
-                "--lang=en-US,en"
-            ]
-        });
+        const browser = await launchBrowser();
 
         const page = await browser.newPage();
-        await page.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-        await page.setExtraHTTPHeaders({
-            "Accept-Language": "en-US,en;q=0.9"
-        });
-
-        await page.evaluateOnNewDocument(() => {
-            Object.defineProperty(navigator, "language", {
-                get: function() { return "en-US"; }
-            });
-            Object.defineProperty(navigator, "languages", {
-                get: function() { return ["en-US", "en"]; }
-            });
-        });
+        await applyPersona(page);
 
         console.error("Navigating to the page...");
         await page.goto(url, {
