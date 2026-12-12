@@ -1,0 +1,23 @@
+{
+  "createdAt": "2026-12-12T11:22:54.871919",
+  "snapshot": "2026-12-12_112246_reports.html",
+  "sourceUrl": "https://gdprconsent.projects.cavi.au.dk/reports.php",
+  "tieBreakSeed": 20261212,
+  "tieBreakSeedFile": "tie_break_seed.txt",
+  "orderRule": "reports descending; ties sorted by host key, then shuffled with random.Random(seed) (D-12)",
+  "tldextractVersion": "5.4.0",
+  "pslSource": "tldextract bundled snapshot (no online update), private domains included",
+  "blockedHosts": [
+    "myprivacy.dpgmedia.nl",
+    "myprivacy.dpgmedia.be",
+    "www.heise.de",
+    "www.spiegel.de",
+    "mdjildafknihdffpkfmmpnpoiajfjnjd"
+  ],
+  "excludeAllComments": true,
+  "rowsParsed": 38311,
+  "candidates": 37957,
+  "candidatesWritten": 150,
+  "nameLabelGroupsWithDuplicates": 3318,
+  "thesisSitesAmongCandidates": 99
+}
