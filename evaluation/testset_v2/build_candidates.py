@@ -1,11 +1,14 @@
 import argparse
 import csv
+import json
 import sys
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+import tldextract
 from bs4 import BeautifulSoup
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -13,8 +16,44 @@ TESTSET_DIR = Path(__file__).resolve().parent
 SNAPSHOT_DIR = TESTSET_DIR / "snapshots"
 CANDIDATES_DIR = TESTSET_DIR / "candidates"
 
-#All 100 thesis URLs (74 in scope + 26 excluded) are removed from the candidates (see D-06 in docs/DECISIONS.md)
-OLD_URLS_PATH = ROOT_DIR / "evaluation" / "reported_urls.txt"
+#The 100 thesis URLs are NOT excluded anymore (D-06 amendment, D-07 in docs/DECISIONS.md).
+#They are only flagged in the informational columns in_thesis_sample and thesis_label.
+THESIS_URLS_PATH = ROOT_DIR / "evaluation" / "reported_urls.txt"
+
+#Thesis labels of the 26 out-of-scope sites. Mirrors MANUALLY_VERIFIED_BLOCKED_OR_OUT_OF_SCOPE_URLS
+#in evaluation/evaluation.py (tag thesis-submission-v1.0), split by the reason given in its comments.
+#Every other thesis URL is labeled "in_scope".
+THESIS_EXCLUSION_LABELS = {
+    #Blocking
+    "allegro.pl": "excluded_blocked",
+    "bestbuy.ca": "excluded_blocked",
+    "bol.com": "excluded_blocked",
+    "patreon.com": "excluded_blocked",
+    "bbc.co.uk": "excluded_blocked",
+    "sourceforge.net": "excluded_blocked",
+    "tweakers.net": "excluded_blocked",
+    "etsy.com": "excluded_blocked",
+    "svtplay.se": "excluded_blocked",
+    "ebay.co.uk": "excluded_blocked",
+    "ebay.de": "excluded_blocked",
+    #Sourcepoint
+    "zeit.de": "excluded_sourcepoint",
+    "welt.de": "excluded_sourcepoint",
+    "bild.de": "excluded_sourcepoint",
+    "computerbild.de": "excluded_sourcepoint",
+    "n-tv.de": "excluded_sourcepoint",
+    "stern.de": "excluded_sourcepoint",
+    "chip.de": "excluded_sourcepoint",
+    "xda-developers.com": "excluded_sourcepoint",
+    "t-online.de": "excluded_sourcepoint",
+    "t3n.de": "excluded_sourcepoint",
+    "dailymotion.com": "excluded_sourcepoint",
+    "faz.net": "excluded_sourcepoint",
+    #PAY_OR_CONSENT
+    "elpais.com": "excluded_pay_or_consent",
+    "kleinanzeigen.de": "excluded_pay_or_consent",
+    "leboncoin.fr": "excluded_pay_or_consent",
+}
 
 #The thesis filters are imported instead of copied, so the candidate pipeline stays identical to the thesis (see D-06).
 #Importing the gatherer is side-effect free: it only writes reported_urls.txt when run as __main__.
@@ -28,6 +67,16 @@ from top_reported_websites_gatherer import (  # noqa: E402
     is_valid_public_website_host,
 )
 
+#Name-label grouping (D-09): tldextract with its bundled Public Suffix List snapshot only.
+#suffix_list_urls=() and cache_dir=None disable any online update, so the PSL snapshot is pinned
+#by the tldextract version in requirements.txt. Private PSL domains are included, so unrelated
+#sites on shared hosts (e.g. foo.github.io vs. bar.github.io) are NOT merged into one group.
+NAME_LABEL_EXTRACTOR = tldextract.TLDExtract(
+    suffix_list_urls=(),
+    cache_dir=None,
+    include_psl_private_domains=True,
+)
+
 CSV_HEADERS = [
     "list_rank",
     "reports",
@@ -38,15 +87,28 @@ CSV_HEADERS = [
     "exclusion_reason",
     "candidate_rank",
     "tie_group_size",
+    "name_label",
+    "group_size",
+    "group_position",
+    "in_thesis_sample",
+    "thesis_label",
 ]
 
 def host_match_key(host: str) -> str:
-    """Builds the comparison key for old-vs-new matching: lowercase host without a leading 'www.' (see O-07)."""
+    """Builds the comparison key for host matching: lowercase host without a leading 'www.' (see O-07)."""
     host = host.lower().rstrip(".")
     return host[4:] if host.startswith("www.") else host
 
-def load_old_host_keys(path: Path) -> set[str]:
-    """Reads the thesis URL list and returns the host keys of all 100 old sites.
+def name_label(host: str) -> str:
+    """Returns the second-level name label used for grouping (D-09), e.g. 'learn.microsoft.com' --> 'microsoft'.
+
+    Falls back to the full host key if no registrable domain can be derived (e.g. bare IP addresses).
+    """
+    extracted = NAME_LABEL_EXTRACTOR(host)
+    return extracted.domain.lower() if extracted.domain and extracted.suffix else host_match_key(host)
+
+def load_thesis_labels(path: Path) -> dict[str, str]:
+    """Reads the thesis URL list and returns host key --> thesis label for all 100 thesis sites.
 
     Args:
         path: The path leading to the .txt file with one URL per line.
@@ -54,15 +116,21 @@ def load_old_host_keys(path: Path) -> set[str]:
     if not path.exists():
         raise FileNotFoundError(f"Error: {path} was not found!")
 
-    keys = set()
+    labels = {}
     with path.open("r", encoding="utf-8") as f:
         for line in f:
             url = line.strip()
             if not url:
                 continue
-            host = urlparse(normalize_to_http(url)).netloc
-            keys.add(host_match_key(host))
-    return keys
+            key = host_match_key(urlparse(normalize_to_http(url)).netloc)
+            labels[key] = THESIS_EXCLUSION_LABELS.get(key, "in_scope")
+
+    found_exclusions = sum(1 for label in labels.values() if label != "in_scope")
+    if found_exclusions != len(THESIS_EXCLUSION_LABELS):
+        raise RuntimeError(
+            f"Expected {len(THESIS_EXCLUSION_LABELS)} excluded thesis sites in {path.name}, found {found_exclusions}."
+        )
+    return labels
 
 def fetch_and_store_snapshot(snapshot_dir: Path) -> Path:
     """Downloads the raw CoM failure report page and stores it as a dated, never overwritten snapshot."""
@@ -81,7 +149,7 @@ def fetch_and_store_snapshot(snapshot_dir: Path) -> Path:
     print(f"Raw snapshot stored: {snapshot_path} ({len(response.content)} bytes)")
     return snapshot_path
 
-def parse_snapshot(snapshot_path: Path, old_host_keys: set[str]) -> list[dict]:
+def parse_snapshot(snapshot_path: Path, thesis_labels: dict[str, str]) -> list[dict]:
     """
     Parses every row of the stored report page and applies the thesis filters in a fixed order.
 
@@ -90,7 +158,7 @@ def parse_snapshot(snapshot_path: Path, old_host_keys: set[str]) -> list[dict]:
 
     Args:
         snapshot_path: The stored raw HTML of the report page.
-        old_host_keys: Host keys of all thesis URLs that must not re-enter as candidates.
+        thesis_labels: Host key --> thesis label, only used for the informational columns.
     """
     soup = BeautifulSoup(snapshot_path.read_bytes(), "html.parser")
 
@@ -123,6 +191,7 @@ def parse_snapshot(snapshot_path: Path, old_host_keys: set[str]) -> list[dict]:
 
         normalized_site = normalize_to_http(site)
         host = extract_host_safe(normalized_site)
+        thesis_label = thesis_labels.get(host_match_key(host), "") if host else ""
 
         entry = {
             "list_rank": list_rank,
@@ -134,9 +203,14 @@ def parse_snapshot(snapshot_path: Path, old_host_keys: set[str]) -> list[dict]:
             "exclusion_reason": "",
             "candidate_rank": "",
             "tie_group_size": "",
+            "name_label": "",
+            "group_size": "",
+            "group_position": "",
+            "in_thesis_sample": bool(thesis_label),
+            "thesis_label": thesis_label,
         }
 
-        #filter order follows fetch_sites() in the thesis gatherer, old-URL and duplicate checks come last
+        #filter order follows fetch_sites() in the thesis gatherer, the exact-duplicate check comes last
         if host is None:
             entry["exclusion_reason"] = "malformed_url"
         elif not is_valid_public_website_host(host):
@@ -147,8 +221,6 @@ def parse_snapshot(snapshot_path: Path, old_host_keys: set[str]) -> list[dict]:
             entry["exclusion_reason"] = "has_comment"
         elif not EXCLUDE_ALL_COMMENTS and "#nowayout" in comment:
             entry["exclusion_reason"] = "nowayout_comment"
-        elif host_match_key(host) in old_host_keys:
-            entry["exclusion_reason"] = "old_thesis_url"
         elif host_match_key(host) in seen_host_keys:
             entry["exclusion_reason"] = "duplicate_host"
         else:
@@ -160,16 +232,29 @@ def parse_snapshot(snapshot_path: Path, old_host_keys: set[str]) -> list[dict]:
     return entries
 
 def annotate_candidates(entries: list[dict]) -> list[dict]:
-    """Assigns candidate ranks and the size of each tie group (candidates sharing the same report count)."""
+    """
+    Assigns candidate ranks, tie groups (same report count) and name-label groups (D-09).
+
+    Name-label groups are NOT reduced here: the first group member in rank order that passes
+    the screening represents the group, so the merge can only be resolved after screening.
+    group_position = 1 marks the highest-ranked member of each group.
+    """
     candidates = [entry for entry in entries if entry["filter_result"] == "candidate"]
 
     tie_sizes = {}
+    group_sizes = {}
     for entry in candidates:
+        entry["name_label"] = name_label(entry["host"])
         tie_sizes[entry["reports"]] = tie_sizes.get(entry["reports"], 0) + 1
+        group_sizes[entry["name_label"]] = group_sizes.get(entry["name_label"], 0) + 1
 
+    group_positions = {}
     for index, entry in enumerate(candidates, start=1):
         entry["candidate_rank"] = index
         entry["tie_group_size"] = tie_sizes[entry["reports"]]
+        group_positions[entry["name_label"]] = group_positions.get(entry["name_label"], 0) + 1
+        entry["group_size"] = group_sizes[entry["name_label"]]
+        entry["group_position"] = group_positions[entry["name_label"]]
 
     return candidates
 
@@ -186,7 +271,7 @@ def warn_if_not_sorted_by_reports(entries: list[dict]) -> None:
         previous = entry
 
 def write_outputs(entries: list[dict], candidates: list[dict], snapshot_path: Path, max_candidates: int | None) -> None:
-    """Writes the full audit CSV and the plain candidate URL list used as input for screen_sites.js."""
+    """Writes the full audit CSV, the plain candidate URL list for screen_sites.js and the run metadata."""
     CANDIDATES_DIR.mkdir(parents=True, exist_ok=True)
     stem = snapshot_path.stem.replace("_reports", "")
 
@@ -203,8 +288,27 @@ def write_outputs(entries: list[dict], candidates: list[dict], snapshot_path: Pa
         for entry in selected:
             f.write(entry["url"] + "\n")
 
+    #run metadata pins everything needed to reproduce the candidate list (D-06, D-09)
+    meta_path = CANDIDATES_DIR / f"{stem}_meta.json"
+    meta = {
+        "createdAt": datetime.now().isoformat(),
+        "snapshot": snapshot_path.name,
+        "sourceUrl": URL,
+        "tldextractVersion": version("tldextract"),
+        "pslSource": "tldextract bundled snapshot (no online update), private domains included",
+        "blockedHosts": BLOCKED_HOSTS,
+        "excludeAllComments": EXCLUDE_ALL_COMMENTS,
+        "rowsParsed": len(entries),
+        "candidates": len(candidates),
+        "candidatesWritten": len(selected),
+        "nameLabelGroupsWithDuplicates": len({entry["name_label"] for entry in candidates if entry["group_size"] > 1}),
+        "thesisSitesAmongCandidates": sum(1 for entry in candidates if entry["in_thesis_sample"]),
+    }
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
     print(f"Audit CSV (all rows incl. exclusion reasons): {audit_path}")
     print(f"Candidate URL list ({len(selected)} URLs): {url_list_path}")
+    print(f"Run metadata: {meta_path}")
 
     if max_candidates is not None and 0 < max_candidates < len(candidates):
         last_reports = candidates[max_candidates - 1]["reports"]
@@ -223,12 +327,12 @@ def main() -> None:
                         help="Only write the top N candidates into the URL list (the audit CSV always contains all rows).")
     args = parser.parse_args()
 
-    old_host_keys = load_old_host_keys(OLD_URLS_PATH)
-    print(f"Loaded {len(old_host_keys)} old thesis hosts to exclude.")
+    thesis_labels = load_thesis_labels(THESIS_URLS_PATH)
+    print(f"Loaded {len(thesis_labels)} thesis hosts (informational only, not excluded).")
 
     snapshot_path = args.from_snapshot or fetch_and_store_snapshot(SNAPSHOT_DIR)
 
-    entries = parse_snapshot(snapshot_path, old_host_keys)
+    entries = parse_snapshot(snapshot_path, thesis_labels)
     warn_if_not_sorted_by_reports(entries)
     candidates = annotate_candidates(entries)
 

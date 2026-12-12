@@ -103,10 +103,18 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   (would keep 26 known out-of-scope sites and the outcome-based classification).
 - Open consequences: thesis and paper numbers are not directly comparable; the overlap column
   (D-06 amendment) allows a descriptive comparison on the shared sites only. Tie-breaking at
-  the cut-off (O-03), same-operator variants (O-08, resolved by D-08) and the system freeze (O-09) must be settled
+  the cut-off (O-03), same-operator variants (O-08, resolved by D-09) and the system freeze (O-09) must be settled
   before screening starts. The screening funnel becomes a reported result (O-12).
+- Observation 2026-12-12 (test parse of the live list, not the official snapshot): 97 of the
+  top 100 candidates are thesis sites (only w3schools.com, dealabs.com and independent.co.uk are
+  new); leboncoin.fr now carries a `#nowayout` comment and is filtered out. The set is therefore
+  fresh in procedure, not in composition: screening and D-09 will remove most of the thesis's
+  out-of-scope and same-name sites again, and the replacements come from deeper in the list.
+  D-09 also merges same-name sites inside the thesis sample itself (amazon.de/.co.uk/.fr,
+  www/account.microsoft.com, www/connect.garmin.com, ebay.de/.co.uk).
 
 ## D-08: At most one site per operator
+- Status: Superseded by: D-09 (2026-12-12).
 - Date: 2026-12-12
 - Decision: candidates are deduplicated by operator before screening: registrable domain
   (eTLD+1), then same second-level label across TLDs, then a documented manual mapping.
@@ -116,6 +124,26 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Alternatives rejected: keeping all variants (host rule only); grouping in the analysis only.
 - Open consequences: goes deeper into the failure list than pure top-down; number of
   removed candidates is reported in the screening funnel. Resolves O-08.
+- TODO: confirm with Thomas and Clemens.
+
+## D-09: At most one site per name label
+- Date: 2026-12-12
+- Decision: before screening, candidates are grouped by the second-level name label
+  (via tldextract, Public Suffix List snapshot pinned). In rank order, the first candidate
+  of a group that passes the screening represents the group. Every merge is logged
+  (kept site, dropped sites). Supersedes D-08.
+- Reason: same-name sites (amazon.de/amazon.nl, microsoft subdomains) share consent
+  implementations; counting them separately makes observations non-independent.
+- Alternatives rejected: host-only rule (O-07); manual operator mapping and corporate groups
+  (expensive, contestable); D-08 (keeping only the highest-ranked group member before
+  screening would drop a whole group if that one site fails screening).
+- Known limitation: same-publisher sites with different names are not merged. Stated in the paper.
+- Open consequences: goes deeper into the list than pure top-down; the funnel reports
+  removed duplicates. Resolves O-08.
+- Implementation: `build_candidates.py` uses tldextract with its bundled PSL snapshot and no
+  online update, so the snapshot is pinned by the tldextract version (recorded in the run
+  metadata). It writes `name_label`, `group_size` and `group_position`; the merge log
+  (kept/dropped) is produced after screening.
 - TODO: confirm with Thomas and Clemens.
 
 ## Test set v2: still open (decide before building)
@@ -177,7 +205,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   on the failure list keep only the highest-ranked entry.
 
 ## O-08: Same operator, different host
-- Status: resolved by D-08 (2026-12-12).
+- Status: resolved by D-09 (2026-12-12; first resolved by D-08, which D-09 superseded).
 - Added 2026-12-12. The current list ranks e.g. amazon.nl, amazon.es, ebay.com and
   learn.microsoft.com high; the thesis set already contains amazon.de/.co.uk/.fr, ebay.de/.co.uk
   (blocked) and www/account.microsoft.com. Host matching (O-07) keeps them as new candidates,

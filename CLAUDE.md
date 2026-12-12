@@ -70,7 +70,8 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
   `evaluation/`; writes PNGs to `evaluation/` (gitignored, copied to `data/results/` by hand).
 - Test set v2 (`evaluation/testset_v2/`, no LLM calls anywhere):
   1. `python evaluation/testset_v2/build_candidates.py [--from-snapshot <html>]` saves a dated raw
-     snapshot of the failure list and writes the filtered, ranked candidate CSV/TXT.
+     snapshot of the failure list and writes the filtered, ranked candidate CSV/TXT
+     (name-label groups, thesis overlap) plus a metadata JSON.
   2. `node evaluation/testset_v2/screen_sites.js <url_list.txt> [env_label]` records raw screening
      signals (JSONL + screenshots) per site; the final verdict per criterion is made by hand.
   Manual verdicts are hardcoded sets at the top (`MANUALLY_VERIFIED_*`, Kimi only).
@@ -95,23 +96,26 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
   `evaluation/evaluation.py` (11 blocking, 12 Sourcepoint, 3 pay-or-consent); 100 - 26 = 74 in scope.
 - Root clutter, local only: `checkpoints.db` (~1 GB), `SUMMARY.md`, `*_example_formatted.md`, `=0.2.6`.
 
-## Current task: test set v2
-- Keep the 74 in-scope sites from the thesis sample.
-- Add 26 replacements for the 26 out-of-scope sites, taken from today's CoM failure list,
-  ordered by reported frequency (top-down), same filters as in the thesis:
+## Current task: test set v2 (paper)
+Source of truth is `docs/DECISIONS.md`; this is only a summary of the current state.
+- The paper repeats ALL runs; thesis results are not reused (D-07).
+- Sample: top 100 sites from today's CoM failure list, top-down, thesis filters (D-06):
   no commented entries, no unsupported sites, no known dual-iframe sites (heise.de, spiegel.de).
-- Remove all 100 old URLs (including the 26 excluded ones) from the candidates.
-- Screening criteria, fixed BEFORE screening:
+  Thesis URLs are NOT excluded; overlap is recorded in `in_thesis_sample` / `thesis_label`.
+- At most one site per second-level name label (tldextract, pinned PSL); in rank order, the
+  first group member that passes screening represents the group; merges are logged (D-09).
+- Every candidate is screened a priori with the five criteria (D-02), never with the agent (D-04):
   1. Page loads without CAPTCHA or block under the standard English-language persona.
   2. A consent banner is visible.
   3. Not a Sourcepoint dual-iframe setup.
   4. Free decline path exists (not pay-or-consent).
   5. Controls not inside a closed shadow root.
-- "Essential cookies only" interfaces stay in the set and count as failures
-  (the prompt only accepts decline actions); label them separately.
-- Keep a provenance CSV: url, origin (old/new), list rank, screening result, rejection reason.
-- Save a dated raw snapshot of the failure list (do not let the gatherer overwrite
-  `evaluation/reported_urls.txt`).
+- "Essential cookies only" interfaces stay in the set as failures with a separate label (D-03).
+- Keep a provenance CSV (url, list rank, name-label group, thesis overlap, screening result,
+  rejection reason) and a dated raw snapshot of the failure list; the screening funnel is a
+  reported result (O-12).
+- Still open before screening: O-01 to O-04, O-09 to O-12. D-07 and D-09 await confirmation
+  by Thomas and Clemens.
 
 ## Design decisions
 - Every design and methodological decision is documented in detail in `docs/DECISIONS.md`
