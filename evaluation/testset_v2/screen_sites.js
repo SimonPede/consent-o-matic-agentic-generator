@@ -12,16 +12,29 @@ const extractFromFrame = require("../../src/tools/extract-dom/frame_extractor");
 
 //---------------------------------------------------------------------------------
 //IMPORTANT!!!!
-//This script only RECORDS raw screening signals per site (navigation, CMP, buttons,
-//Sourcepoint markers, shadow roots, screenshot). It deliberately does NOT decide the
-//five screening criteria (D-02 in docs/DECISIONS.md): criteria 3 and 4 are still open
-//(O-01, O-02), and the final verdict is made by hand from these signals + the screenshot.
+//This script records raw screening signals per site (navigation, CMP, buttons,
+//Sourcepoint markers, shadow roots, screenshot) and derives an AUTOMATED PROPOSAL for each
+//of the five criteria (D-02 in docs/DECISIONS.md), every criterion for every site with a
+//timestamp (D-15). It never makes the final decision where a manual check is required
+//(D-10: Sourcepoint reject check, D-11: free decline path incl. settings page): those
+//rows are flagged in review_sheet.csv and decided by hand from the screenshot.
 //
 //No LLM is called anywhere in this script (D-04): llm_fallback.js is NOT imported and
 //the .env file is NOT loaded.
 //---------------------------------------------------------------------------------
 
 const PER_SITE_TIMEOUT_MS = 180000; //3min hard guard per site
+
+//Browser persona (D-05). Viewport 1920x1080 is set explicitly via defaultViewport (D-14):
+//the thesis tools only pass --window-size, which leaves Puppeteer's default 800x600 viewport.
+const PERSONA = {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    acceptLanguage: "en-US,en;q=0.9",
+    viewport: { width: 1920, height: 1080 }
+};
+
+//IP lookup for the screening environment log (D-13). Only country and ISP are stored, never the IP itself.
+const IP_LOOKUP_URL = "https://ipinfo.io/json";
 const CORPUS_PATH = path.join(__dirname, "../../src/utils/observatory-corpus/NormalizedWordButtonGatherer.js");
 
 //Consent Observatory button categories (NormalizedWordButtonGatherer.js):
@@ -302,9 +315,26 @@ async function collectPageMarkers(page, httpStatus) {
 }
 
 /**
- * Screens exactly one site in a fresh browser with the same persona as extract-dom/test_rule (D-05).
- * Like those tools, no defaultViewport is set, so Puppeteer's default 800x600 viewport applies
- * (the --window-size flag does not change it). This is kept on purpose to match the evaluation.
+ * Launches a fresh headless browser with the same launch arguments as extract-dom/test_rule,
+ * plus the explicit 1920x1080 viewport of D-14.
+ */
+async function launchBrowser() {
+    return puppeteer.launch({
+        headless: true,
+        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || null,
+        defaultViewport: PERSONA.viewport,
+        args: [
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-blink-features=AutomationControlled",
+            "--window-size=1920,1080",
+            "--lang=en-US,en"
+        ]
+    });
+}
+
+/**
+ * Screens exactly one site in a fresh browser with the persona of D-05 and the viewport of D-14.
  *
  * @param {string} url - URL of the site to screen
  * @param {string} screenshotDir - directory for the screenshot used in the manual verdict
@@ -327,25 +357,14 @@ async function screenSite(url, screenshotDir, corpus) {
     };
 
     console.error("puppeteer-browser is getting started...");
-    //browser gets initiated exactly as in extract-dom/main.js and test_rule.js
-    const browser = await puppeteer.launch({
-        headless: true,
-        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || null,
-        args: [
-            "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-blink-features=AutomationControlled",
-            "--window-size=1920,1080",
-            "--lang=en-US,en"
-        ]
-    });
+    const browser = await launchBrowser();
     activeBrowser = browser;
 
     try {
         const page = await browser.newPage();
-        await page.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+        await page.setUserAgent(PERSONA.userAgent);
         await page.setExtraHTTPHeaders({
-            "Accept-Language": "en-US,en;q=0.9"
+            "Accept-Language": PERSONA.acceptLanguage
         });
 
         await page.evaluateOnNewDocument(() => {
@@ -440,6 +459,203 @@ async function screenSite(url, screenshotDir, corpus) {
 }
 
 /**
+ * Builds one criterion entry. Every criterion is logged for every site with its own timestamp (D-15).
+ *
+ * @param {string} proposal - automated proposal: "pass", "fail" or "unclear"
+ * @param {boolean} manualRequired - true if the final verdict must be made by hand
+ * @param {string} basis - short, human-readable reason for the proposal
+ */
+function criterion(proposal, manualRequired, basis) {
+    return { proposal, manualRequired, basis, evaluatedAt: new Date().toISOString() };
+}
+
+/**
+ * Derives the automated proposal for all five criteria of D-02 from the raw signals.
+ *
+ * The proposal is a reading aid for the manual review, not the final verdict where D-10/D-11
+ * require a manual check. First-layer frames are the heuristic banner frame and all Sourcepoint
+ * frames; only if neither exists, the main frame is used.
+ *
+ * @param {Object} record - raw screening record from screenSite()
+ */
+function deriveCriteria(record) {
+    if (record.fatalError || !record.navigation || !record.navigation.ok) {
+        const reason = record.fatalError || (record.navigation && record.navigation.error) || "navigation failed";
+        const notEvaluable = criterion("unclear", true, `not evaluable: ${reason}`);
+        return {
+            c1_loads_without_block: criterion("fail", true, `navigation failed: ${reason} (may be transient, re-check)`),
+            c2_banner_visible: notEvaluable,
+            c3_not_sourcepoint_dual_iframe: notEvaluable,
+            c4_free_decline_path: notEvaluable,
+            c5_no_closed_shadow_root: notEvaluable,
+            essentialOnly: { proposal: null, basis: "not evaluable" }
+        };
+    }
+
+    const markers = record.markers;
+    const block = markers.block;
+    const firstLayerFrames = record.inspectedFrames.filter(frame => frame.role !== "mainFrame" && !frame.error);
+    const layerFrames = firstLayerFrames.length > 0
+        ? firstLayerFrames
+        : record.inspectedFrames.filter(frame => !frame.error);
+
+    const collect = key => layerFrames.flatMap(frame => frame[key] || []);
+    const rejectButtons = collect("rejectButtons");
+    const essentialOnlyButtons = collect("essentialOnlyButtons");
+    const settingsButtons = collect("settingsButtons");
+    const payButtons = collect("payButtons");
+    const acceptButtons = collect("acceptButtons");
+    const texts = buttons => buttons.map(btn => `"${btn.text}"`).slice(0, 3).join(", ");
+
+    //Criterion 1: page loads without CAPTCHA or block
+    let c1;
+    if (block.httpStatusBlocked || block.challengeFrameUrls.length > 0) {
+        c1 = criterion("fail", false, `HTTP ${record.navigation.httpStatus}${block.challengeFrameUrls.length > 0 ? ", challenge frame" : ""}`);
+    } else if (block.textMatch) {
+        c1 = criterion("unclear", true, `block text match "${block.textMatch}" (check screenshot)`);
+    } else {
+        c1 = criterion("pass", false, `HTTP ${record.navigation.httpStatus}, no block indicators`);
+    }
+
+    //Criterion 2: a consent banner is visible
+    const consentButtonCount = rejectButtons.length + essentialOnlyButtons.length + acceptButtons.length + settingsButtons.length;
+    let c2;
+    if (record.cmpUi && consentButtonCount > 0) {
+        c2 = criterion("pass", false, `CMP UI "${record.cmpUi.cmpType}" with ${consentButtonCount} consent controls`);
+    } else if (record.cmpUi || consentButtonCount > 0) {
+        c2 = criterion("unclear", true, `partial evidence (cmpUi: ${record.cmpUi ? record.cmpUi.cmpType : "none"}, consent controls: ${consentButtonCount})`);
+    } else {
+        c2 = criterion("unclear", true, "no CMP UI and no consent controls detected (check screenshot)");
+    }
+
+    //Criterion 3: not a Sourcepoint dual-iframe setup (D-10: marker automatic, reject check manual)
+    const sp = markers.sourcepoint;
+    const spMarkers = [];
+    if (sp.spMessageIframes > 0) spMarkers.push("sp_message_iframe");
+    if (sp.spMessageContainers > 0) spMarkers.push("sp_message_container");
+    if (sp.hasSpGlobal) spMarkers.push("window._sp_");
+    if (sp.frameUrls.length > 0) spMarkers.push("Sourcepoint frame");
+    const isSourcepoint = spMarkers.length > 0;
+
+    let c3;
+    if (!isSourcepoint) {
+        c3 = criterion("pass", false, "no Sourcepoint marker");
+    } else if (rejectButtons.length > 0) {
+        c3 = criterion("pass", true, `Sourcepoint (${spMarkers.join(", ")}); first-layer reject candidates: ${texts(rejectButtons)}`);
+    } else {
+        c3 = criterion("unclear", true, `Sourcepoint (${spMarkers.join(", ")}); no reject control recognized automatically`);
+    }
+
+    //Criterion 4: free decline path (D-11: always manual, settings page and "free" are not checked automatically)
+    let c4;
+    if (payButtons.length > 0) {
+        c4 = criterion("fail", true, `pay/subscribe controls: ${texts(payButtons)}`);
+    } else if (rejectButtons.length > 0 || essentialOnlyButtons.length > 0) {
+        c4 = criterion("pass", true, `first-layer decline candidates: ${texts([...rejectButtons, ...essentialOnlyButtons])}`);
+    } else if (settingsButtons.length > 0 && !isSourcepoint) {
+        c4 = criterion("unclear", true, `no first-layer decline; check settings page via ${texts(settingsButtons)}`);
+    } else {
+        c4 = criterion("unclear", true, isSourcepoint ? "Sourcepoint: only the first layer counts, no decline recognized" : "no decline or settings control recognized");
+    }
+
+    //Criterion 5: controls not inside a closed shadow root
+    const shadow = record.shadowRoots;
+    let c5;
+    if (!shadow || shadow.error) {
+        c5 = criterion("unclear", true, `shadow root check failed: ${shadow ? shadow.error : "not run"}`);
+    } else if (shadow.closed > 0) {
+        c5 = criterion("unclear", true, `${shadow.closed} closed shadow root(s): ${shadow.closedHosts.slice(0, 3).join(", ")}`);
+    } else {
+        c5 = criterion("pass", false, `no closed shadow root (${shadow.scope})`);
+    }
+
+    //"Essential cookies only" label (D-03): only essential-only controls, no full reject
+    const essentialOnly = {
+        proposal: essentialOnlyButtons.length > 0 && rejectButtons.length === 0,
+        basis: essentialOnlyButtons.length > 0 ? `essential-only controls: ${texts(essentialOnlyButtons)}` : "no essential-only control recognized"
+    };
+
+    return {
+        c1_loads_without_block: c1,
+        c2_banner_visible: c2,
+        c3_not_sourcepoint_dual_iframe: c3,
+        c4_free_decline_path: c4,
+        c5_no_closed_shadow_root: c5,
+        essentialOnly
+    };
+}
+
+const CRITERIA_KEYS = [
+    "c1_loads_without_block",
+    "c2_banner_visible",
+    "c3_not_sourcepoint_dual_iframe",
+    "c4_free_decline_path",
+    "c5_no_closed_shadow_root"
+];
+
+function csvCell(value) {
+    const text = value === null || value === undefined ? "" : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function reviewSheetHeader() {
+    const columns = ["order", "url", "screened_at", "screenshot"];
+    for (const key of CRITERIA_KEYS) {
+        const short = key.split("_")[0];
+        columns.push(`${short}_proposal`, `${short}_manual_required`, `${short}_basis`, `${short}_evaluated_at`, `${short}_manual_verdict`, `${short}_manual_checked_at`);
+    }
+    columns.push("essential_only_proposal", "essential_only_basis", "essential_only_manual", "notes");
+    return columns.map(csvCell).join(",");
+}
+
+/**
+ * Builds one review sheet row. The manual columns stay empty and are filled in by hand
+ * (verdict pass/fail + ISO timestamp), so automated proposals and manual verdicts stay separate (D-15).
+ */
+function reviewSheetRow(order, record) {
+    const cells = [order, record.url, record.screenedAt, record.screenshotPath || ""];
+    for (const key of CRITERIA_KEYS) {
+        const entry = record.criteria[key];
+        cells.push(entry.proposal, entry.manualRequired, entry.basis, entry.evaluatedAt, "", "");
+    }
+    cells.push(record.criteria.essentialOnly.proposal, record.criteria.essentialOnly.basis, "", "");
+    return cells.map(csvCell).join(",");
+}
+
+/**
+ * Logs the screening environment (D-13): Chrome version, user agent, viewport and the
+ * country/ISP of the public IP. The IP address itself is deliberately not stored.
+ */
+async function collectEnvironment() {
+    const environment = {
+        chromeVersion: null,
+        configuredUserAgent: PERSONA.userAgent,
+        acceptLanguage: PERSONA.acceptLanguage,
+        viewport: PERSONA.viewport,
+        publicIp: { service: IP_LOOKUP_URL, country: null, isp: null, error: null }
+    };
+
+    try {
+        const browser = await launchBrowser();
+        environment.chromeVersion = await browser.version();
+        await browser.close();
+    } catch (err) {
+        environment.chromeVersion = `error: ${err.message}`;
+    }
+
+    try {
+        const response = await fetch(IP_LOOKUP_URL, { signal: AbortSignal.timeout(10000) });
+        const data = await response.json();
+        environment.publicIp.country = data.country || null;
+        environment.publicIp.isp = data.org || null;
+    } catch (err) {
+        environment.publicIp.error = err.message;
+    }
+
+    return environment;
+}
+
+/**
  * Races a promise against a hard timeout, so one hanging site cannot stall the whole screening run.
  *
  * @param {Promise} promise - the screening promise
@@ -478,9 +694,10 @@ function loadUrls(filepath) {
     const screenshotDir = path.join(outDir, "screenshots");
     fs.mkdirSync(screenshotDir, { recursive: true });
 
-    //run metadata documents the screening environment (D-05, O-04)
+    //run metadata documents the screening environment (D-05, D-13)
     const runMeta = {
         startedAt: new Date().toISOString(),
+        environment: await collectEnvironment(),
         envLabel,
         urlListPath,
         urlCount: urls.length,
@@ -494,6 +711,8 @@ function loadUrls(filepath) {
     fs.writeFileSync(path.join(outDir, "run_meta.json"), JSON.stringify(runMeta, null, 2));
 
     const signalsPath = path.join(outDir, "signals.jsonl");
+    const reviewSheetPath = path.join(outDir, "review_sheet.csv");
+    fs.writeFileSync(reviewSheetPath, reviewSheetHeader() + "\n");
     console.error(`Screening ${urls.length} URLs --> ${outDir}`);
 
     for (const [index, url] of urls.entries()) {
@@ -510,9 +729,13 @@ function loadUrls(filepath) {
         }
         activeBrowser = null;
 
+        record.criteria = deriveCriteria(record);
+
         //one line per site, appended immediately, so a crash never loses already screened sites
         fs.appendFileSync(signalsPath, JSON.stringify(record) + "\n");
+        fs.appendFileSync(reviewSheetPath, reviewSheetRow(index + 1, record) + "\n");
     }
 
     console.error(`\nScreening complete. Signals: ${signalsPath}`);
+    console.error(`Review sheet for the manual verdicts: ${reviewSheetPath}`);
 })();

@@ -69,11 +69,13 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
   `data/results/evaluation_summary.csv` (330 rows = 3 models x 110 URLs) plus URL lists in
   `evaluation/`; writes PNGs to `evaluation/` (gitignored, copied to `data/results/` by hand).
 - Test set v2 (`evaluation/testset_v2/`, no LLM calls anywhere):
-  1. `python evaluation/testset_v2/build_candidates.py [--from-snapshot <html>]` saves a dated raw
+  1. `python evaluation/testset_v2/build_candidates.py [--from-snapshot <html>] [--seed-file <txt>]` saves a dated raw
      snapshot of the failure list and writes the filtered, ranked candidate CSV/TXT
      (name-label groups, thesis overlap) plus a metadata JSON.
-  2. `node evaluation/testset_v2/screen_sites.js <url_list.txt> [env_label]` records raw screening
-     signals (JSONL + screenshots) per site; the final verdict per criterion is made by hand.
+     The candidate order breaks ties with the committed seed in `evaluation/testset_v2/tie_break_seed.txt` (D-12).
+  2. `node evaluation/testset_v2/screen_sites.js <url_list.txt> [env_label]` (inside WSL, 1920x1080 viewport)
+     writes `run_meta.json` (environment), `signals.jsonl` (raw signals + per-criterion proposals) and
+     `review_sheet.csv`; manual verdicts are filled into the review sheet (D-10, D-11, D-15).
   Manual verdicts are hardcoded sets at the top (`MANUALLY_VERIFIED_*`, Kimi only).
 - Failure-list gatherer: `cd evaluation && python top_reported_websites_gatherer.py`. Scrapes the
   CoM report page live and OVERWRITES `evaluation/reported_urls.txt` (CWD-relative). Filters:

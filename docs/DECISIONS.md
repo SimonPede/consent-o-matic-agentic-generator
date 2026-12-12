@@ -189,6 +189,10 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Open consequences: the seed must be committed before the official snapshot is drawn;
   `build_candidates.py` must apply the draw and write the final order. Together with D-09,
   groups are resolved along this order. Resolves O-03.
+- Implementation: `build_candidates.py --seed-file` (default `evaluation/testset_v2/tie_break_seed.txt`,
+  refuses to run without it). Inside each tie group candidates are sorted by host key, then
+  shuffled with `random.Random(seed)`; tie groups are processed in descending report order.
+  `candidate_rank` and the URL list follow this order; seed and rule are written to the metadata JSON.
 
 ## D-13: Screening machine and network
 - Date: 2026-12-12
@@ -201,6 +205,9 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Open consequences: determining the public IP country and ISP requires a request to an external
   IP lookup service; which one is used must be logged. Manual verdicts from the screenshots are
   not automatically repeated on a re-run. Resolves O-04.
+- Implementation: `screen_sites.js` writes `environment` into `run_meta.json`: Chrome version,
+  configured user agent, Accept-Language, viewport, and country + ISP from `https://ipinfo.io/json`
+  (the IP address itself is not stored).
 
 ## D-14: Browser viewport 1920x1080
 - Date: 2026-12-12
@@ -212,8 +219,9 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Alternatives rejected: keeping the unintended 800x600 viewport.
 - Open consequences: D-05 requires the same environment for evaluation, so extract-dom,
   test_rule and analyze_screenshot must use the same viewport for the paper runs (part of the
-  system freeze, O-09); otherwise screening and evaluation diverge. The screening script does not
-  set it yet. Partially resolves O-09.
+  system freeze, O-09); otherwise screening and evaluation diverge. Partially resolves O-09.
+- Implementation: `screen_sites.js` sets `defaultViewport: 1920x1080` (screenshots verified at
+  1920x1080). extract-dom, test_rule and analyze_screenshot are unchanged (still 800x600).
 
 ## D-15: Every criterion is logged for every screened site
 - Date: 2026-12-12
@@ -225,6 +233,12 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Open consequences: criteria with a manual part (D-10, D-11) need a manual verdict per site with
   its own timestamp, stored next to the automated signals. TODO: confirm. Resolves the logging
   part of O-12; how the funnel is presented in the paper is decided later.
+- Implementation: `screen_sites.js` stores `criteria` (c1 to c5 + essential-only label) per site in
+  `signals.jsonl`, each with an automated proposal (pass/fail/unclear), `manualRequired`, a basis
+  and `evaluatedAt`. `review_sheet.csv` has one row per site with the same fields plus empty
+  `manual_verdict`/`manual_checked_at` columns per criterion, filled in by hand. Manual check is
+  always required for criterion 4 (D-11) and for criterion 3 when a Sourcepoint marker is present
+  (D-10); also whenever the automated signals are inconclusive. TODO: confirm.
 
 ## Test set v2: still open (decide before building)
 
@@ -353,3 +367,6 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Puppeteer's Chrome is only installed inside WSL; screening and evaluation must both run there.
 - www.cookiebot.com (default URL in `main.py`, few-shot example) returns HTTP 403 from this
   environment as of 2026-12-12.
+- Added 2026-12-12. The installed Chrome is 146.0.7680.153, but all tools send a Chrome 124 user
+  agent. Client hints (`Sec-CH-UA`) still report 146, so the persona is internally inconsistent
+  and detectable by bot protection. Relevant for the system freeze (O-09).

@@ -1,6 +1,7 @@
 import argparse
 import csv
 import json
+import random
 import sys
 from datetime import datetime
 from importlib.metadata import version
@@ -15,6 +16,10 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 TESTSET_DIR = Path(__file__).resolve().parent
 SNAPSHOT_DIR = TESTSET_DIR / "snapshots"
 CANDIDATES_DIR = TESTSET_DIR / "candidates"
+
+#Seed for the tie-break draw (D-12). It must be committed BEFORE the official snapshot is drawn,
+#so the order of tied candidates cannot be chosen after seeing the list or any screening result.
+DEFAULT_SEED_PATH = TESTSET_DIR / "tie_break_seed.txt"
 
 #The 100 thesis URLs are NOT excluded anymore (D-06 amendment, D-07 in docs/DECISIONS.md).
 #They are only flagged in the informational columns in_thesis_sample and thesis_label.
@@ -231,15 +236,57 @@ def parse_snapshot(snapshot_path: Path, thesis_labels: dict[str, str]) -> list[d
 
     return entries
 
-def annotate_candidates(entries: list[dict]) -> list[dict]:
-    """
-    Assigns candidate ranks, tie groups (same report count) and name-label groups (D-09).
+def load_seed(path: Path) -> int:
+    """Reads the committed integer seed for the tie-break draw (D-12).
 
-    Name-label groups are NOT reduced here: the first group member in rank order that passes
-    the screening represents the group, so the merge can only be resolved after screening.
-    group_position = 1 marks the highest-ranked member of each group.
+    Args:
+        path: The path leading to a text file that contains exactly one integer.
     """
-    candidates = [entry for entry in entries if entry["filter_result"] == "candidate"]
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Error: {path} was not found! Create it with one integer and commit it "
+            "before drawing the official snapshot (D-12 in docs/DECISIONS.md)."
+        )
+    return int(path.read_text(encoding="utf-8").strip())
+
+def order_candidates(candidates: list[dict], seed: int) -> list[dict]:
+    """
+    Fixes the one total candidate order of D-12: report count descending, ties broken by a seeded draw.
+
+    Inside each tie group the candidates are first sorted by host key, so the draw does not
+    depend on the server's (unspecified) row order, then shuffled with one Random instance.
+    Tie groups are processed in descending report order, which keeps the draw reproducible.
+
+    Args:
+        candidates: Candidates in page order.
+        seed: The committed seed.
+    """
+    rng = random.Random(seed)
+
+    tie_groups = {}
+    for entry in candidates:
+        tie_groups.setdefault(entry["reports"], []).append(entry)
+
+    ordered = []
+    for reports in sorted(tie_groups, reverse=True):
+        group = sorted(tie_groups[reports], key=lambda entry: host_match_key(entry["host"]))
+        rng.shuffle(group)
+        ordered.extend(group)
+    return ordered
+
+def annotate_candidates(entries: list[dict], seed: int) -> list[dict]:
+    """
+    Assigns the final candidate order (D-12), tie groups (same report count) and name-label groups (D-09).
+
+    candidate_rank is the position in the final total order. Name-label groups are NOT reduced
+    here: the first group member in this order that passes the screening represents the group,
+    so the merge can only be resolved after screening. group_position = 1 marks the first member
+    of each group in the final order.
+
+    Returns:
+        The candidates in the final total order.
+    """
+    candidates = order_candidates([entry for entry in entries if entry["filter_result"] == "candidate"], seed)
 
     tie_sizes = {}
     group_sizes = {}
@@ -270,8 +317,8 @@ def warn_if_not_sorted_by_reports(entries: list[dict]) -> None:
             return
         previous = entry
 
-def write_outputs(entries: list[dict], candidates: list[dict], snapshot_path: Path, max_candidates: int | None) -> None:
-    """Writes the full audit CSV, the plain candidate URL list for screen_sites.js and the run metadata."""
+def write_outputs(entries: list[dict], candidates: list[dict], snapshot_path: Path, max_candidates: int | None, seed: int, seed_path: Path) -> None:
+    """Writes the full audit CSV (page order), the candidate URL list in final order for screen_sites.js and the run metadata."""
     CANDIDATES_DIR.mkdir(parents=True, exist_ok=True)
     stem = snapshot_path.stem.replace("_reports", "")
 
@@ -294,6 +341,9 @@ def write_outputs(entries: list[dict], candidates: list[dict], snapshot_path: Pa
         "createdAt": datetime.now().isoformat(),
         "snapshot": snapshot_path.name,
         "sourceUrl": URL,
+        "tieBreakSeed": seed,
+        "tieBreakSeedFile": seed_path.name,
+        "orderRule": "reports descending; ties sorted by host key, then shuffled with random.Random(seed) (D-12)",
         "tldextractVersion": version("tldextract"),
         "pslSource": "tldextract bundled snapshot (no online update), private domains included",
         "blockedHosts": BLOCKED_HOSTS,
@@ -315,17 +365,22 @@ def write_outputs(entries: list[dict], candidates: list[dict], snapshot_path: Pa
         cut_ties = [entry for entry in candidates[max_candidates:] if entry["reports"] == last_reports]
         if cut_ties:
             print(
-                f"WARNING: the cut-off at {max_candidates} splits a tie group ({last_reports} reports). "
-                f"{len(cut_ties)} tied candidates were left out, see O-03 in docs/DECISIONS.md."
+                f"Note: the cut-off at {max_candidates} splits a tie group ({last_reports} reports). "
+                f"{len(cut_ties)} tied candidates follow in the seeded order (D-12) and come next if screening continues."
             )
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Builds the ranked test set v2 candidate list from the CoM failure list.")
     parser.add_argument("--from-snapshot", type=Path, default=None,
                         help="Re-parse an already stored raw snapshot instead of downloading a new one.")
+    parser.add_argument("--seed-file", type=Path, default=DEFAULT_SEED_PATH,
+                        help="Committed seed file for the tie-break draw (default: evaluation/testset_v2/tie_break_seed.txt).")
     parser.add_argument("--max-candidates", type=int, default=None,
                         help="Only write the top N candidates into the URL list (the audit CSV always contains all rows).")
     args = parser.parse_args()
+
+    seed = load_seed(args.seed_file)
+    print(f"Tie-break seed: {seed} (from {args.seed_file})")
 
     thesis_labels = load_thesis_labels(THESIS_URLS_PATH)
     print(f"Loaded {len(thesis_labels)} thesis hosts (informational only, not excluded).")
@@ -334,7 +389,7 @@ def main() -> None:
 
     entries = parse_snapshot(snapshot_path, thesis_labels)
     warn_if_not_sorted_by_reports(entries)
-    candidates = annotate_candidates(entries)
+    candidates = annotate_candidates(entries, seed)
 
     excluded_counts = {}
     for entry in entries:
@@ -345,7 +400,7 @@ def main() -> None:
     for reason, count in sorted(excluded_counts.items(), key=lambda item: -item[1]):
         print(f"   excluded as {reason}: {count}")
 
-    write_outputs(entries, candidates, snapshot_path, args.max_candidates)
+    write_outputs(entries, candidates, snapshot_path, args.max_candidates, seed, args.seed_file)
 
 if __name__ == "__main__":
     main()
