@@ -77,7 +77,9 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
      The candidate order breaks ties with the committed seed in `evaluation/testset_v2/tie_break_seed.txt` (D-12).
   2. `node evaluation/testset_v2/screen_sites.js <url_list.txt> [env_label]` (inside WSL, 1920x1080 viewport)
      writes `run_meta.json` (environment), `signals.jsonl` (raw signals + per-criterion proposals) and
-     `review_sheet.csv`; manual verdicts are filled into the review sheet (D-10, D-11, D-15).
+     `review_sheet.csv`; manual verdicts are filled into the review sheet (D-10, D-11, D-15),
+     edge cases per `docs/screening_checklist.md`; the settings path is checked by hand in a
+     private browser window (D-05 update).
   Manual verdicts are hardcoded sets at the top (`MANUALLY_VERIFIED_*`, Kimi only).
 - Failure-list gatherer: `cd evaluation && python top_reported_websites_gatherer.py`. Scrapes the
   CoM report page live and OVERWRITES `evaluation/reported_urls.txt` (CWD-relative). Filters:

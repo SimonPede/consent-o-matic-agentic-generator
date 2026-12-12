@@ -72,6 +72,14 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   a site that passes screening elsewhere can still be blocked during evaluation.
 - Alternatives rejected: screening manually in a regular desktop browser. TODO: confirm.
 - Open consequences: the concrete machine and network are still open (O-04).
+- Update 2026-12-12 (documented small deviation): the settings path of criterion 4 (D-11) is
+  checked manually by Simon in a clean private window of a regular desktop browser, not with the
+  screening persona. Everything else (first-layer screenshot, signals, Sourcepoint markers) comes
+  from the screening script with the shared persona (D-16). No settings-click automation is built.
+  The check is recorded per site in `settings_checked_manually` (review sheet). Reason: keeps the
+  tooling small before the deadline; the settings path is a property of the interface, so a
+  different fingerprint matters less there than for blocking (criterion 1).
+- Update 2026-12-12: the persona details above (Chrome 124 user agent) are superseded by D-16.
 
 ## D-06: Same filters as the thesis; all old URLs removed from the candidates
 - Status: Amended 2026-12-12 by D-07 (old-URL exclusion removed, see below).
@@ -174,8 +182,9 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   matches what the extraction and the rule format can express.
 - Alternatives rejected: first layer only (would exclude interfaces the system can handle);
   unlimited depth (not reachable by the architecture).
-- Open consequences: the check requires interacting with the page (opening the settings), which
-  the screening script does not do yet; until then it is done manually. Resolves O-02.
+- Open consequences: the check requires interacting with the page (opening the settings); it is
+  done manually in a private browser window (see the D-05 update), following
+  `docs/screening_checklist.md`. Resolves O-02.
 
 ## D-12: Total candidate order and stopping rule
 - Date: 2026-12-12
@@ -241,6 +250,10 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   `manual_verdict`/`manual_checked_at` columns per criterion, filled in by hand. Manual check is
   always required for criterion 4 (D-11) and for criterion 3 when a Sourcepoint marker is present
   (D-10); also whenever the automated signals are inconclusive. TODO: confirm.
+- Update 2026-12-12: the review sheet additionally has `essential_only_manual` (yes/no),
+  `settings_checked_manually` (yes/no) and a free-text `note`; verdicts are pass/fail/unclear
+  with an ISO timestamp. Edge cases follow `docs/screening_checklist.md`. The assembly script
+  that reads the sheet is built after the verdicts.
 
 ## D-16: One shared browser persona for screening and agent tools
 - Date: 2026-12-12
