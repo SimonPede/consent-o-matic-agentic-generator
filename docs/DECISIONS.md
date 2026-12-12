@@ -40,6 +40,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   screening prevents tuning the set toward expected outcomes.
 - Alternatives rejected: deciding case by case during screening. TODO: confirm.
 - Open consequences: criteria 3 and 4 need an operational definition before screening (O-01, O-02).
+- Update 2026-12-12: criterion 3 is defined in D-10, criterion 4 in D-11.
 
 ## D-03: "Essential cookies only" stays in the set as a failure
 - Date: 2026-12-12
@@ -146,9 +147,89 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   (kept/dropped) is produced after screening.
 - TODO: confirm with Thomas and Clemens.
 
+## D-10: Operational definition of criterion 3 (Sourcepoint dual-iframe)
+- Date: 2026-12-12
+- Decision: a site fails criterion 3 if a Sourcepoint marker is present AND the first layer has
+  no reject control. Markers are detected automatically by the screening script
+  (`iframe[id^="sp_message_iframe"]`, `sp_message_container`, `window._sp_`/`window._sp_queue`,
+  frame URLs on `privacy-mgmt.com`); the reject-control check is done manually from the screenshot.
+- Reason: Sourcepoint as such is not the architectural limit. In the thesis, Sourcepoint sites
+  with a first-layer reject (vg.no, msn.com) were solvable; only Sourcepoint without a
+  first-layer reject failed (`SOURCEPOINT_FIRST_LAYER_NO_REJECT`). Automatic marker detection
+  alone misses first-party deployments by URL (vg.no serves Sourcepoint from cmp.vg.no), so the
+  iframe id and global markers are required; automatic reject detection is unreliable for
+  non-English labels (smoke test: vg.no), hence the manual check.
+- Alternatives rejected: excluding every Sourcepoint site; fully automatic reject detection.
+- Open consequences: the manual check must follow a fixed rule (what counts as a reject
+  control) and is recorded per site with a timestamp (D-15). Resolves O-01.
+
+## D-11: Operational definition of criterion 4 (free decline path)
+- Date: 2026-12-12
+- Decision: criterion 4 holds if a decline path exists on the first layer OR on the settings page,
+  reachable with at most two interactions. "Free" means no payment, no subscription and no login.
+  For Sourcepoint sites only the first layer counts (consistent with D-10). "Essential cookies
+  only" passes criterion 4 and gets its own label (D-03).
+- Reason: the agent can reach settings pages via `OPEN_OPTIONS` + `SAVE_CONSENT` (granular
+  strategy), but cannot navigate Sourcepoint's nested settings iframes. The two-interaction limit
+  matches what the extraction and the rule format can express.
+- Alternatives rejected: first layer only (would exclude interfaces the system can handle);
+  unlimited depth (not reachable by the architecture).
+- Open consequences: the check requires interacting with the page (opening the settings), which
+  the screening script does not do yet; until then it is done manually. Resolves O-02.
+
+## D-12: Total candidate order and stopping rule
+- Date: 2026-12-12
+- Decision: before screening, one total order of all candidates is fixed: report frequency
+  descending, ties broken by a seeded random draw; the seed is committed before the draw.
+  Candidates are screened in this order until 100 pass or the list is exhausted.
+- Reason: a fixed, reproducible order prevents choosing among tied sites after seeing
+  screening results; committing the seed makes the draw verifiable.
+- Alternatives rejected: list order on the snapshot page as tie-breaker (depends on the
+  server's unspecified sort); screening a fixed maximum number of candidates.
+- Open consequences: the seed must be committed before the official snapshot is drawn;
+  `build_candidates.py` must apply the draw and write the final order. Together with D-09,
+  groups are resolved along this order. Resolves O-03.
+
+## D-13: Screening machine and network
+- Date: 2026-12-12
+- Decision: screening runs in WSL (Ubuntu-22.04) on Simon's machine. Each screening run logs the
+  Chrome version, user agent, viewport, public IP country, ISP and date. If the evaluation moves
+  to another machine or network, the automated screening is re-run there.
+- Reason: blocking, CAPTCHAs and banner variants depend on network and fingerprint (D-05);
+  logging them makes a later environment change detectable.
+- Alternatives rejected: screening on a different machine than the evaluation without re-run.
+- Open consequences: determining the public IP country and ISP requires a request to an external
+  IP lookup service; which one is used must be logged. Manual verdicts from the screenshots are
+  not automatically repeated on a re-run. Resolves O-04.
+
+## D-14: Browser viewport 1920x1080
+- Date: 2026-12-12
+- Decision: the browser viewport is 1920x1080, as described in the D-05 persona. The screening
+  script sets it explicitly (`defaultViewport`).
+- Reason: the thesis tools only set `--window-size=1920,1080`, which leaves Puppeteer's default
+  800x600 viewport in place; 1920x1080 is the intended desktop persona and renders banners as
+  desktop users see them.
+- Alternatives rejected: keeping the unintended 800x600 viewport.
+- Open consequences: D-05 requires the same environment for evaluation, so extract-dom,
+  test_rule and analyze_screenshot must use the same viewport for the paper runs (part of the
+  system freeze, O-09); otherwise screening and evaluation diverge. The screening script does not
+  set it yet. Partially resolves O-09.
+
+## D-15: Every criterion is logged for every screened site
+- Date: 2026-12-12
+- Decision: the screening logs every criterion (1 to 5) for every screened site with a timestamp,
+  not only the first failing one, so the funnel (O-12) can be rebuilt later in any order.
+- Reason: a first-fail log fixes the funnel order at screening time and hides multi-criterion
+  failures; a complete log allows both the first-fail funnel and multi-label counts.
+- Alternatives rejected: logging only the first failing criterion.
+- Open consequences: criteria with a manual part (D-10, D-11) need a manual verdict per site with
+  its own timestamp, stored next to the automated signals. TODO: confirm. Resolves the logging
+  part of O-12; how the funnel is presented in the paper is decided later.
+
 ## Test set v2: still open (decide before building)
 
 ## O-01: How to detect "Sourcepoint dual-iframe" automatically
+- Status: resolved by D-10 (2026-12-12).
 - Candidate markers: `iframe[id^="sp_message_iframe"]`, frame URLs on `privacy-mgmt.com`,
   `window._sp_` / `window._sp_queue`, `sp_message_container` in the main frame.
 - Note: Sourcepoint as such is not the limit. In the thesis, vg.no and msn.com (Sourcepoint)
@@ -157,17 +238,20 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   present AND no reject control in the first-layer Sourcepoint frame.
 
 ## O-02: What counts as a "free decline path"
+- Status: resolved by D-11 (2026-12-12).
 - First layer only, or also via the settings page?
 - Note: the agent can use `OPEN_OPTIONS` + `SAVE_CONSENT` (granular strategy), so a decline
   path in the settings is reachable for non-Sourcepoint CMPs. Recommendation: first layer OR
   settings page, except for Sourcepoint, where only the first layer counts (consistent with O-01).
 
 ## O-03: Maximum number of candidates and tie-breaking
+- Status: resolved by D-12 (2026-12-12).
 - How many candidates to screen at most, and how to break ties in reported frequency.
 - Recommendation: screen top-down until 100 pass (was 26 under D-01), but screen the whole tie group at the cut-off
   and break the tie by a documented rule (e.g. list order on the snapshot page or a seeded random draw).
 
 ## O-04: Which machine and network to screen on
+- Status: resolved by D-13 (2026-12-12).
 - Must equal the machine/network of the v2 evaluation run (D-05).
 
 ## O-05: Screen the 74 kept sites with the same criteria?
@@ -216,6 +300,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   (e.g. amazon.de and amazon.nl both ranking high), not variants of thesis sites.
 
 ## O-09: System freeze for the paper runs
+- Status: deferred to the evaluation phase (still open). The viewport part is decided in D-14.
 - Date: 2026-12-12
 - Question: which code version is used for all paper runs, and which known issues are fixed before it.
 - Proposal: tag the exact commit before the first paper run (e.g. `paper-runs-v1`) and record the
@@ -230,6 +315,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   viewport is fixed, screening must use the fixed viewport, so O-09 must be decided before screening.
 
 ## O-10: Symmetric manual verification by design
+- Status: deferred to the evaluation phase (still open).
 - Date: 2026-12-12
 - Question: which runs are verified by hand, and with which protocol.
 - Context: in the thesis only `auto_success=False` runs were re-examined, so verification could only
@@ -242,6 +328,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   raw signal, vision signal and manual verdict.
 
 ## O-11: Repeated runs per site
+- Status: deferred to the evaluation phase (still open).
 - Date: 2026-12-12
 - Question: one run per site and model, or k runs?
 - Context: sampling is stochastic (temperature 1.0), so a single run per site gives no estimate
@@ -250,6 +337,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   k = 3 only for a random subset. Cost scales with k and enters RQ6 (resource demand).
 
 ## O-12: Screening funnel as a reported result
+- Status: logging decided in D-15 (2026-12-12); presentation in the paper still open.
 - Date: 2026-12-12
 - Question: how the screening outcome is reported.
 - Proposal: report a funnel from all ranked candidates to the final 100, with counts per criterion.
@@ -261,6 +349,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Added 2026-12-12. The browser tools set `--window-size=1920,1080` but no
   `defaultViewport`, so pages render in Puppeteer's default 800x600 viewport (visible in all
   screenshots). The screening script keeps this on purpose to match the evaluation.
+  Update 2026-12-12: superseded by D-14 (viewport 1920x1080).
 - Puppeteer's Chrome is only installed inside WSL; screening and evaluation must both run there.
 - www.cookiebot.com (default URL in `main.py`, few-shot example) returns HTTP 403 from this
   environment as of 2026-12-12.
