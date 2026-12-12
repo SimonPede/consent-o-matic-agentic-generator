@@ -1,0 +1,11 @@
+name_label,kept_url,dropped_url,dropped_candidate_rank,dropped_screening_status
+amazon,https://www.amazon.de,https://www.amazon.co.uk,21,not_checked
+amazon,https://www.amazon.de,https://www.amazon.fr,22,not_checked
+ebay,https://www.ebay.de,https://www.ebay.co.uk,64,not_checked
+microsoft,https://www.microsoft.com,https://account.microsoft.com,67,not_checked
+garmin,https://www.garmin.com,https://connect.garmin.com,100,not_checked
+microsoft,https://www.microsoft.com,https://learn.microsoft.com,103,not_checked
+amazon,https://www.amazon.de,https://www.amazon.nl,108,not_checked
+amazon,https://www.amazon.de,https://www.amazon.es,109,not_checked
+ebay,https://www.ebay.de,https://www.ebay.com,116,not_checked
+aliexpress,https://www.aliexpress.com,https://de.aliexpress.com,145,not_checked

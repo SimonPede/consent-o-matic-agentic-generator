@@ -80,6 +80,9 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
      `review_sheet.csv`; manual verdicts are filled into the review sheet (D-10, D-11, D-15),
      edge cases per `docs/screening_checklist.md`; the settings path is checked by hand in a
      private browser window (D-05 update).
+  3. `python evaluation/testset_v2/finalize_testset.py <review_sheet.csv> <stem>_all_rows.csv [--target 100]`
+     reads only the manual verdicts, applies the group rule (D-09) and the stopping rule (D-12) and writes
+     `final/testset_v2_urls.txt` (batch list), provenance CSV, merge log and metadata with the funnel (O-12).
   Manual verdicts are hardcoded sets at the top (`MANUALLY_VERIFIED_*`, Kimi only).
 - Failure-list gatherer: `cd evaluation && python top_reported_websites_gatherer.py`. Scrapes the
   CoM report page live and OVERWRITES `evaluation/reported_urls.txt` (CWD-relative). Filters:
@@ -110,13 +113,15 @@ Source of truth is `docs/DECISIONS.md`; this is only a summary of the current st
   Thesis URLs are NOT excluded; overlap is recorded in `in_thesis_sample` / `thesis_label`.
 - At most one site per second-level name label (tldextract, pinned PSL); in rank order, the
   first group member that passes screening represents the group; merges are logged (D-09).
-- Every candidate is screened a priori with the five criteria (D-02), never with the agent (D-04):
+- Every candidate is screened a priori with the six criteria (D-02, D-17), never with the agent (D-04):
   1. Page loads without CAPTCHA or block under the standard English-language persona.
   2. A consent banner is visible.
   3. Not a Sourcepoint dual-iframe setup.
   4. Free decline path exists (not pay-or-consent).
   5. Controls not inside a closed shadow root.
-- "Essential cookies only" interfaces stay in the set as failures with a separate label (D-03).
+  6. No off-page settings path (redirect/new tab) unless the first layer has a decline option (D-17).
+- "Essential cookies only" counts as a decline option, no separate label (D-19, supersedes D-03);
+  whether a rule clicking it counts as a success is open (O-13, to be agreed with Thomas and Clemens).
 - Keep a provenance CSV (url, list rank, name-label group, thesis overlap, screening result,
   rejection reason) and a dated raw snapshot of the failure list; the screening funnel is a
   reported result (O-12).

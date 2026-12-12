@@ -570,6 +570,8 @@ function reviewSheetHeader() {
         const short = key.split("_")[0];
         columns.push(`${short}_proposal`, `${short}_manual_required`, `${short}_basis`, `${short}_evaluated_at`, `${short}_manual_verdict`, `${short}_manual_checked_at`);
     }
+    //criterion 6 (D-17) has no automated proposal: the settings path is checked by hand
+    columns.push("c6_manual_verdict", "c6_manual_checked_at");
     columns.push("essential_only_proposal", "essential_only_basis", "essential_only_manual", "settings_checked_manually", "note");
     return columns.map(csvCell).join(",");
 }
@@ -578,7 +580,7 @@ function reviewSheetHeader() {
  * Builds one review sheet row. The manual columns stay empty and are filled in by hand following
  * docs/screening_checklist.md, so automated proposals and manual verdicts stay separate (D-15).
  * Allowed values (script-readable):
- *   c*_manual_verdict: pass | fail | unclear     c*_manual_checked_at: ISO timestamp
+ *   c*_manual_verdict: pass | fail | unclear     c*_manual_checked_at: ISO timestamp (c1-c6; c6 is manual only, D-17)
  *   essential_only_manual: yes | no              settings_checked_manually: yes | no
  *   note: free text
  */
@@ -588,6 +590,7 @@ function reviewSheetRow(order, record) {
         const entry = record.criteria[key];
         cells.push(entry.proposal, entry.manualRequired, entry.basis, entry.evaluatedAt, "", "");
     }
+    cells.push("", "");
     cells.push(record.criteria.essentialOnly.proposal, record.criteria.essentialOnly.basis, "", "", "");
     return cells.map(csvCell).join(",");
 }

@@ -41,6 +41,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Alternatives rejected: deciding case by case during screening. TODO: confirm.
 - Open consequences: criteria 3 and 4 need an operational definition before screening (O-01, O-02).
 - Update 2026-12-12: criterion 3 is defined in D-10, criterion 4 in D-11.
+- Update 2026-12-12: a sixth criterion (settings path stays on the page) is added in D-17.
 
 ## D-03: "Essential cookies only" stays in the set as a failure
 - Date: 2026-12-12
@@ -50,6 +51,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   the current design, not out-of-scope sites; excluding them would inflate the success rate.
 - Alternatives rejected: excluding them as out of scope; counting them as successes. TODO: confirm.
 - Open consequences: the label must be assigned during screening, before any agent run.
+- Superseded by: D-19 (no separate label; essential-only counts as a decline option).
 
 ## D-04: Screening must not depend on agent outcomes
 - Date: 2026-12-12
@@ -102,7 +104,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Date: 2026-12-12
 - Status: TODO: confirm with Thomas and Clemens (D-01 was agreed with them).
 - Decision: the paper sample is the top 100 sites from today's CoM failure list (top-down, same
-  filters as D-06), each screened a priori with the five criteria of D-02. Candidates are screened
+  filters as D-06), each screened a priori with the five criteria of D-02 (six since D-17). Candidates are screened
   in rank order until 100 have passed. Supersedes D-01 (keep 74, add 26).
 - Reason: the paper repeats all runs, so no thesis result is carried over and there is no reason
   to keep the thesis sample split. A single, uniform procedure removes the old/new asymmetry
@@ -154,6 +156,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   metadata). It writes `name_label`, `group_size` and `group_position`; the merge log
   (kept/dropped) is produced after screening.
 - TODO: confirm with Thomas and Clemens.
+- Update 2026-12-12: a manual merge of svt.se / svtplay.se (D-18) was withdrawn (D-20); no manual
+  merges, the automatic rule applies to every group.
 
 ## D-10: Operational definition of criterion 3 (Sourcepoint dual-iframe)
 - Date: 2026-12-12
@@ -185,6 +189,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Open consequences: the check requires interacting with the page (opening the settings); it is
   done manually in a private browser window (see the D-05 update), following
   `docs/screening_checklist.md`. Resolves O-02.
+- Update 2026-12-12: essential-only sites pass without a separate label (D-19).
 
 ## D-12: Total candidate order and stopping rule
 - Date: 2026-12-12
@@ -286,6 +291,68 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   `persona.containsHeadlessChrome`), and the configured persona in `run_meta.json`.
   Verified on cookiebot.com, vg.no and w3schools.com: user agent, `Sec-CH-UA` and
   `navigator.userAgentData` all report 146, platform Windows, no "headless", viewport 1920x1080.
+
+## D-17: Sixth screening criterion: no off-page settings path without a first-layer decline
+- Date: 2026-12-12
+- Decision: criterion 6: a candidate fails if clicking the settings button leads to a page
+  redirect or opens a new tab/window AND the first layer (main page banner) has no decline
+  option. If the first layer has a decline option, an off-page settings button does not matter.
+  Sites without a settings button pass criterion 6. Checked manually in the private window
+  together with the settings path (D-05 update, D-11), recorded in the review sheet as
+  `c6_manual_verdict` / `c6_manual_checked_at`.
+- Reason: the agent's extract-dom step clicks the settings button and diffs the DOM of the same
+  page (`settings_extractor`), and a CoM rule runs in one page context. A decline path that only
+  exists on another page or tab is a known architectural limit, like a closed shadow root
+  (criterion 5). With a first-layer decline the rule does not need the settings page, so the
+  limit does not apply (same logic as the Sourcepoint definition in D-10).
+- Timing: added after the candidate list was frozen (commit 1727c1d) and after the automated
+  screening run `2026-12-12T10-24-38Z`, but before any manual verdict was recorded. The
+  criterion has no automated proposal; the run was not repeated.
+- Alternatives rejected: excluding every site with an off-page settings button (would also drop
+  sites the agent can handle via the first layer); keeping such sites as failures.
+- Open consequences: the review sheet of the run above gets the two c6 columns added after the
+  fact; `screen_sites.js` writes them for future runs.
+
+## D-18: Manual group merge for svt.se and svtplay.se
+- Date: 2026-12-12
+- Decision: svtplay.se (rank 66) is treated as a duplicate of svt.se (rank 12, passed) and was
+  not checked, although tldextract puts them in different name-label groups ("svt" vs.
+  "svtplay"). Logged as a merge (kept svt.se, dropped svtplay.se). No other manual merges.
+- Reason: same operator (Swedish public broadcaster SVT) and an obvious shared name stem;
+  Simon judged the two as duplicates during the manual check (D-09 reason: non-independent
+  observations).
+- Alternatives rejected: keeping svtplay.se as its own group (strict D-09).
+- Open consequences: this is a manual exception to the automatic D-09 rule, decided during
+  screening; it must be reported in the paper. Same-publisher sites with different names
+  remain unmerged otherwise (D-09 known limitation), e.g. makeuseof.com, screenrant.com,
+  howtogeek.com, thegamer.com and gamerant.com, noted by Simon as using the same banner.
+- Superseded by: D-20 (svtplay.se checked separately, no manual merge).
+
+## D-19: "Essential cookies only" counts as a decline option, no separate label
+- Date: 2026-12-12
+- Decision: an "essential/necessary only" control is treated as a decline option in screening
+  (criteria 3, 4, 6) and gets no separate label. Supersedes D-03.
+  `essential_only_manual` in the review sheet stays empty; `essential_only_proposal` of the
+  script is kept as raw signal only.
+- Reason: Simon's judgment during the manual check: for the user, "essential only" and "reject"
+  have the same effect (only necessary cookies). The screening outcome does not change, since
+  D-11 already let essential-only sites pass criterion 4.
+- Alternatives rejected: separate label as in D-03.
+- Open consequences: D-03 noted that the system prompt only accepts decline actions; if the
+  agent refuses an essential-only control, such sites fail without a label that would explain
+  it. Whether a rule that clicks "essential only" counts as a success is open (O-13).
+
+## D-20: svtplay.se stays its own group (no manual merge)
+- Date: 2026-12-12
+- Decision: svtplay.se (rank 66) was checked separately after all and passes all six criteria.
+  It stays its own name-label group ("svtplay"), as the automatic D-09 rule prescribes, and is
+  treated like every other candidate. Supersedes D-18. There are no manual group merges.
+- Reason: with the site checked, the strict D-09 rule can be applied without exception, which
+  keeps the grouping fully rule-based and treats svt.se/svtplay.se like the other same-publisher
+  pairs with different names (e.g. the makeuseof.com family).
+- Alternatives rejected: keeping the manual merge of D-18.
+- Open consequences: svt.se and svtplay.se may share a consent implementation (D-09 known
+  limitation). svtplay.se was checked later than the other sites (own timestamp in the sheet).
 
 ## Test set v2: still open (decide before building)
 
@@ -405,6 +472,17 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   Record every criterion for every screened site (not only the first failing one), report both
   the first-fail funnel (criteria in the fixed D-02 order) and the multi-label counts, plus the
   number of "essential only" sites (D-03) and the tie handling at the cut-off (O-03).
+
+## O-13: Does a rule that clicks "essential only" count as a success?
+- Status: open. TODO: Simon must agree this finally with Thomas and Clemens before the evaluation.
+- Date: 2026-12-12
+- Question: since D-19, "essential/necessary only" counts as a decline option in screening and
+  sites with only that option are in the set without a label. In the evaluation, does a
+  generated rule that clicks "essential only" count as a success?
+- Context: D-03 argued that the system prompt only accepts decline actions, so the agent may
+  refuse or avoid such controls. Without a label, failures on these sites cannot be told apart
+  from other failures afterwards, unless the evaluation records the clicked control.
+- Related: O-10 (symmetric manual verification), D-19.
 
 ## Threats to validity (thesis)
 

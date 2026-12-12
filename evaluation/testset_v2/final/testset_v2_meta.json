@@ -1,0 +1,62 @@
+{
+  "createdAt": "2026-12-12T15:09:02.094926",
+  "inputs": {
+    "reviewSheet": {
+      "path": "evaluation/testset_v2/screening/2026-12-12T10-24-38Z/review_sheet.csv",
+      "sha256": "59c2ded0def0f1e3043ef9184d20f538bea8e72177e00a98addb3d98cc8006bc"
+    },
+    "allRows": {
+      "path": "evaluation/testset_v2/candidates/2026-12-12_112246_all_rows.csv",
+      "sha256": "dab603c5ccf28bdad22e3e422948cad7bb170e6e9f38ed6adcad42b3c50356d2"
+    }
+  },
+  "rules": {
+    "verdictSource": "manual verdicts only (automated proposals ignored, D-04, D-15)",
+    "criteria": "c1-c5 (D-02, D-10, D-11), c6 (D-17); essential-only counts as decline (D-19)",
+    "grouping": "first passing member of a name-label group represents it (D-09), no manual merges (D-20)",
+    "stopping": "candidate order of build_candidates.py, first 100 selected (D-07, D-12)"
+  },
+  "funnel": {
+    "rowsOnFailureList": 38311,
+    "excludedByListFilters": {
+      "has_comment": 7,
+      "blocked_host": 4,
+      "invalid_host": 118,
+      "malformed_url": 5,
+      "duplicate_host": 220
+    },
+    "candidates": 37957,
+    "screenedAutomatically": 150,
+    "checkedManually": 140,
+    "droppedGroupDuplicates": 10,
+    "rejected": 29,
+    "rejectedFirstFail": {
+      "c1_blocked_or_unreachable": 5,
+      "c2_no_banner_visible": 1,
+      "c3_sourcepoint_dual_iframe_without_first_layer_decline": 14,
+      "c4_no_free_decline_path": 8,
+      "c5_controls_in_closed_shadow_root": 1,
+      "c6_off_page_settings_without_first_layer_decline": 0
+    },
+    "rejectedMultiLabel": {
+      "c1_blocked_or_unreachable": 5,
+      "c2_no_banner_visible": 1,
+      "c3_sourcepoint_dual_iframe_without_first_layer_decline": 14,
+      "c4_no_free_decline_path": 9,
+      "c5_controls_in_closed_shadow_root": 1,
+      "c6_off_page_settings_without_first_layer_decline": 1
+    },
+    "passedTotal": 111,
+    "selected": 100,
+    "target": 100,
+    "cutoffCandidateRank": 136,
+    "passedAfterCutoff": 11,
+    "notNeededAfterCutoff": 0,
+    "selectedByThesisLabel": {
+      "in_scope": 64,
+      "excluded_blocked": 7,
+      "excluded_sourcepoint": 1,
+      "not_in_thesis": 28
+    }
+  }
+}
