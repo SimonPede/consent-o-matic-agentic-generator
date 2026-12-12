@@ -222,6 +222,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Implementation: `screen_sites.js` writes `environment` into `run_meta.json`: Chrome version,
   configured user agent, Accept-Language, viewport, and country + ISP from `https://ipinfo.io/json`
   (the IP address itself is not stored).
+- Update 2026-12-12: some sites redirect by country (see T-02), so the paper runs must use the
+  same network and country (DE) as the screening run `2026-12-12T10-24-38Z`.
 
 ## D-14: Browser viewport 1920x1080
 - Date: 2026-12-12
@@ -484,7 +486,7 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   from other failures afterwards, unless the evaluation records the clicked control.
 - Related: O-10 (symmetric manual verification), D-19.
 
-## Threats to validity (thesis)
+## Threats to validity
 
 ## T-01: Inconsistent browser persona in the thesis runs
 - Date: 2026-12-12
@@ -501,6 +503,17 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
 - Handling: stated as a threat to validity of the thesis results; the paper runs use D-16.
   Re-testing the 11 blocked sites with both personas (screening script only, no agent) would
   quantify it. See O-09.
+
+## T-02: Country-dependent redirects in test set v2
+- Date: 2026-12-12
+- Finding: in the screening run `2026-12-12T10-24-38Z` (IP country DE), two selected sites were
+  redirected by country: www.aliexpress.com --> de.aliexpress.com (the German site, which was
+  itself dropped as a group duplicate of www.aliexpress.com, D-09) and www.techradar.com -->
+  global.techradar.com/de-de. For aliexpress, the set therefore in effect tests the German site.
+- Possible impact: banners, CMP variants and decline options of these sites depend on the
+  country of the IP address; results from another country are not comparable.
+- Handling: the paper runs use the same network and country as the screening (D-13 update).
+  Stated in the paper as a limitation; the IP country is logged in `run_meta.json`.
 
 ## Environment facts relevant for D-05
 - Added 2026-12-12. The browser tools set `--window-size=1920,1080` but no

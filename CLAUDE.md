@@ -98,6 +98,8 @@ START -> extraction_node -> llm_node --(route_after_llm)--> tool_node --------->
 - `data/logs/`: live output of the current run (gitignored). After a batch, results were archived
   by hand to `data/results/<Model>-Eval-<DDMMYY>/logs/` (CSV renamed to the folder name) and the
   per-model CSVs merged into `data/results/evaluation_summary.csv`.
+- `data/archive/` (gitignored, local only): `PreTestsetV2-Logs-300726-110926/` = old `data/logs/` content
+  (thesis batch runs, dev tests, GLM tests), moved away on 2026-12-12 so the paper runs start with empty logs.
 - Thesis runs: `KimiK2.6-Eval-260826` (logged model string `openai/natai/kimi-k2.5`, label "Kimi K2.6"),
   `Gemma31b-Eval-270826` (`gemma4:31b`), `Gemma26b-Eval-270826` (`gemma4:26b`).
 - `data/results/verified-rules/` + `rule-list.json`: manually verified rules for the CoM extension.

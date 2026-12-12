@@ -29,3 +29,5 @@ data/logs/extract-dom/*.json
 evaluation/*.png
 SUMMARY.md
 evaluation/test_urls.txt
+# local archive of old run logs (see data/archive/*/README.md)
+data/archive/
