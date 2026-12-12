@@ -52,7 +52,7 @@ consent-o-matic-agentic-generator/
 ├── batch_runner.py              # Used for running the agent over a set of given urls
 ├── langgraph.json               # LangSmith Studio configuration
 ├── extract_dom_flow_chart.pdf   # Flow Chart visualizing the logic of my extract-dom script
-├── agentic_flow_MVP.pdf         # Visualization of my agentic system and its components
+├── agentic_flow.pdf             # Visualization of my agentic system and its components
 ├── requirements.txt             # Pinned direct Python dependencies
 ├── requirements_dev.txt         # Development-only dependencies (LangSmith Studio)
 ├── requirements_frozen.txt      # Full dependency snapshot for reproducibility
@@ -140,7 +140,7 @@ Add `--fresh` to force a new thread instead of resuming a previous checkpoint:
 python main.py https://www.example.com --fresh
 ```
 
-When wanting to run the agent on multiple websites configure the `urls.txt` (one URL per line) in evaluation/ and use
+When wanting to run the agent on multiple websites, point `url_file_path` in `main()` of `batch_runner.py` to a URL list in evaluation/ (one URL per line; the thesis runs used `evaluation/urls_110_merged.txt`) and use
 
 ```bash
 python batch_runner.py
@@ -197,7 +197,7 @@ docker run --rm --network host --env-file .env consent-o-matic-agent https://www
 ```
 
 3. Run the batch evaluator:
-If you want to evaluate multiple websites listed in evaluation/urls.txt, override the entrypoint:
+If you want to evaluate multiple websites listed in the URL file configured in `batch_runner.py` (`url_file_path`, default `evaluation/urls_110_merged.txt`), override the entrypoint:
 ```bash
 docker run --rm --network host --env-file .env --entrypoint python consent-o-matic-agent batch_runner.py
 ```
