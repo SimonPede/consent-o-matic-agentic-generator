@@ -1,6 +1,7 @@
 import sys
 import time
 import os
+import signal
 import multiprocessing as mp
 import warnings
 from datetime import datetime
@@ -22,6 +23,47 @@ from src.prompts.static_few_shot_examples import FEW_SHOT_CONFIG
 load_dotenv()
 
 warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
+
+#Grace period between SIGTERM and SIGKILL when a worker's process group is stopped.
+#Node.js tool scripts need it to let Puppeteer close Chrome (see src/utils/node_subprocess.py).
+PROCESS_GROUP_GRACE_SECONDS = 10
+
+def terminate_process_group(process: mp.Process, grace_seconds: float = PROCESS_GROUP_GRACE_SECONDS) -> None:
+    """Stops the worker and every process it started (node scripts) via its process group.
+
+    The worker makes itself the leader of a new process group (see run_single_in_subprocess), so
+    the group id equals the worker pid. SIGTERM goes to the whole group first: the Node.js scripts
+    receive it and Puppeteer closes its Chrome instance (Chrome runs in its own group, so it is not
+    signaled directly). Whatever is still alive after grace_seconds receives SIGKILL.
+    Safe to call when the group is already gone. Without os.killpg (Windows) only the worker is stopped.
+    """
+    if not hasattr(os, "killpg") or process.pid is None:
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        return
+
+    process_group_id = process.pid
+    try:
+        os.killpg(process_group_id, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
+        #join reaps the worker, so a finished worker does not keep the group alive as a zombie
+        process.join(timeout=0.2)
+        try:
+            os.killpg(process_group_id, 0)
+        except ProcessLookupError:
+            return
+
+    print(f"Process group {process_group_id} still alive after {grace_seconds}s --> SIGKILL.")
+    try:
+        os.killpg(process_group_id, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.join(timeout=5)
 
 def detect_stuck_reason_from_state(state: dict) -> str:
     """Infers a likely no-progress root cause from the latest persisted run state."""
@@ -241,6 +283,10 @@ def run_single_in_subprocess(url: str, thread_id: str, timeout_seconds: int) -> 
     Worker entrypoint for exactly one URL.
     Compiles its own agent/checkpointer inside the child process.
     """
+    #Own process group, so terminate_process_group can stop this worker together with all
+    #node scripts it starts (a plain process.terminate() would leave them and Chrome running).
+    if hasattr(os, "setpgrp"):
+        os.setpgrp()
     with SqliteSaver.from_conn_string("checkpoints.db") as checkpointer:
         agent = workflow.compile(checkpointer=checkpointer)
         run_single(agent, url, thread_id, timeout_seconds)
@@ -258,12 +304,17 @@ def run_single_with_timeout(url: str, timeout_seconds: int) -> None:
 
     process = mp.Process(target=run_single_in_subprocess, args=(url, thread_id, timeout_seconds))
     process.start()
-    process.join(timeout=timeout_seconds)
+    try:
+        process.join(timeout=timeout_seconds)
+    except BaseException:
+        #e.g. KeyboardInterrupt: the worker is in its own process group and does not receive
+        #the terminal's Ctrl+C, so it has to be stopped explicitly
+        terminate_process_group(process)
+        raise
 
     if process.is_alive():
-        print(f"Overall timeout reached for {url} after {timeout_seconds}s --> terminating worker.")
-        process.terminate()
-        process.join(timeout=5)
+        print(f"Overall timeout reached for {url} after {timeout_seconds}s --> terminating worker and its process group.")
+        terminate_process_group(process)
 
         duration = time.perf_counter() - start_time
         recovered_state = load_checkpoint_state(thread_id)
@@ -297,6 +348,9 @@ def run_single_with_timeout(url: str, timeout_seconds: int) -> None:
             overall_timeout_seconds=timeout_seconds,
         )
         return
+
+    #Sweep: stop node scripts or Chrome instances the finished worker may have left behind
+    terminate_process_group(process)
 
     if process.exitcode not in (0, None):
         print(f"Worker for {url} exited with code {process.exitcode}.")

@@ -190,7 +190,11 @@ def log_run(
     #DECLINE_FALLBACK_OR_BINARY: No DO_CONSENT, no settings extracted --> either the banner had no
     #                           granular options (binary banner), or settings extraction failed silently.
     #                           Requires manual verification to distinguish.
-    #UNKNOWN:                   Ruleset present but no recognizable method names found (should not occur).
+    #UNKNOWN:                   None of the other cases applies: no DO_CONSENT with consent mappings, no SAVE_CONSENT
+    #                           and no model abort. This occurs regularly, mostly for runs WITHOUT a final rule
+    #                           (overall timeout, worker crash, max auto-resumes reached, exception in run_single),
+    #                           and also for rules without SAVE_CONSENT (e.g. only HIDE_CMP, or DO_CONSENT with
+    #                           empty consents). Check auto_success_failure_reasons / last_error to tell them apart.
     #MODEL_ABORTED              The LLM decided, based on instructions in the system prompt, the given banner is unsolvable with the current system 
     strategy_type = ""
     if has_non_empty_do_consent:

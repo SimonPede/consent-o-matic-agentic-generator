@@ -156,3 +156,5 @@ Source of truth is `docs/DECISIONS.md`; this is only a summary of the current st
 - Do not change the system prompt or agent code unless asked.
 - Commits: conventional commit format, e.g. feat(testset): subject + body with motivation.
 - Code comments and docs in American English.
+- Document all code changes in a dedicated -md file in docs/
+- Read docs/thesis_results_digest.md before reviewing. Constraints: no new tools, no structural changes, no site-specific fixes.

@@ -1,8 +1,9 @@
-import subprocess
 import json
 import os
 import requests
 from langchain_core.tools import tool
+
+from src.utils.node_subprocess import run_node_script
 
 # ARCHITECTURAL NOTE: Tool-based Vision Extraction vs. Direct Multimodal Agent
 # 
@@ -65,12 +66,8 @@ def analyze_screenshot(url: str) -> str:
     
     script_path = os.path.join(os.path.dirname(__file__), "analyze_screenshot.js")
 
-    result = subprocess.run(
-        ["node", script_path, url],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    #run_node_script stops the script with SIGTERM before SIGKILL, so Chrome is closed on a timeout
+    result = run_node_script(["node", script_path, url], timeout=300)
 
     lines = [line for line in result.stdout.strip().splitlines() if line]
     

@@ -443,6 +443,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   - Logged model string `openai/natai/kimi-k2.5` vs. the reported name "Kimi K2.6".
 - Depends on / blocks: the screening persona must match the frozen system (D-05). If the
   viewport is fixed, screening must use the fixed viewport, so O-09 must be decided before screening.
+- Update 2026-12-13: code changes after the thesis are logged in `docs/code_changes.md` (C-xx);
+  C-02 changes how timed-out Node.js/Chrome processes are stopped (no effect on agent decisions).
 
 ## O-10: Symmetric manual verification by design
 - Status: deferred to the evaluation phase (still open).

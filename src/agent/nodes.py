@@ -11,6 +11,7 @@ from langgraph.types import interrupt
 
 from src.agent.state import AgentState
 from src.prompts.system_prompt import get_system_prompt
+from src.utils.node_subprocess import run_node_script
 
 logger = logging.getLogger(__name__)
 KEEP_LAST_THINKING_BLOCKS = max(0, int(os.getenv("KEEP_LAST_THINKING_BLOCKS", "2")))
@@ -142,12 +143,8 @@ def extraction_node(state: AgentState) -> dict:
     extract_timeout_seconds = 450
     extract_start_time = time.perf_counter()
     try:
-        result = subprocess.run(
-            extract_cmd,
-            capture_output=True,
-            text=True,
-            timeout=extract_timeout_seconds,
-        )
+        #run_node_script stops the script with SIGTERM before SIGKILL, so Chrome is closed on a timeout
+        result = run_node_script(extract_cmd, timeout=extract_timeout_seconds)
     except subprocess.TimeoutExpired as timeout_error:
         extract_duration_seconds = round(time.perf_counter() - extract_start_time, 2)
         timeout_stderr = (

@@ -4,6 +4,7 @@ import os
 from langchain_core.tools import tool
 #Pydantic Schema
 from src.schemas.rule import CoMRule
+from src.utils.node_subprocess import run_node_script
 
 @tool
 def test_rule(url: str, json_string: str) -> str:
@@ -116,13 +117,8 @@ def test_rule(url: str, json_string: str) -> str:
         return json.dumps({"handled": False, "error": f"Ruleset structure invalid: {e}"})
 
     try:
-        result = subprocess.run(
-            ["node", script_path, url],
-            input=json_string,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
+        #run_node_script stops the script with SIGTERM before SIGKILL, so Chrome is closed on a timeout
+        result = run_node_script(["node", script_path, url], timeout=300, input=json_string)
         
         #Debug logging for process monitoring
         print(f"STDOUT: {result.stdout[:400]}")
