@@ -68,19 +68,174 @@ function loadEnvFromProjectRoot() {
 /**
  * Normalizes button text for robust matching.
  * Removes accents, spaces, and punctuation, converting everything to lowercase.
- * Example: "Cookie Settings" --> "cookiesettings"
- * 
+ * Letters of every script are kept, so Greek or Cyrillic labels do not collapse to "".
+ * Example: "Cookie Settings" --> "cookiesettings", "\u03a1\u03c5\u03b8\u03bc\u03af\u03c3\u03b5\u03b9\u03c2" --> "\u03c1\u03c5\u03b8\u03bc\u03b9\u03c3\u03b5\u03b9\u03c2"
+ *
  * @param {string} text - text string to normalize
  */
 function normalizeText(text) {
     if (!text) {
 		return "";
 	}
-	
+
     return text.normalize("NFKD")
-                .replace(/[\u0300-\u036f]/g, "") //deletes floating accents
-                .replace(/[^a-z0-9]/gi, "")      //deletes everything except a-z & 0-9 (incl. whitespaces)
-                .toLowerCase();
+                .replace(/\p{M}/gu, "")          //deletes combining marks (accents)
+                .toLowerCase()
+                .replace(/[^\p{L}\p{N}]/gu, ""); //deletes everything except letters and digits (incl. whitespaces)
+}
+
+/**
+ * Splits a button label into normalized words, e.g. "Manage cookie settings" --> ["manage", "cookie", "settings"].
+ *
+ * @param {string} text - button label
+ * @returns {string[]}
+ */
+function tokenizeLabel(text) {
+    return (text || "").normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean);
+}
+
+//The settings corpus (Consent Observatory) stores whole labels without spaces, e.g. "managecookies".
+//The terms are normalized exactly like the button labels, so both sides are compared in the same form.
+//Before, the regex was tested against the lowered label WITH spaces, so multi-word terms never matched
+//and almost all matches came from short substrings such as "more" (e.g. "SEE MORE" in a site menu).
+const SETTINGS_TERMS = [...new Set(SETTINGS_TERMS_REGEX.source.split("|").map(normalizeText).filter(Boolean))];
+const SETTINGS_TERMS_SET = new Set(SETTINGS_TERMS);
+//All corpus terms up to this length are generic "more" labels (see selectSettingsButton()).
+const GENERIC_TERM_MAX_LENGTH = 4;
+
+/**
+ * Matches a button label against the settings corpus.
+ *
+ * Match types, from strongest to weakest:
+ * - "exact": the whole normalized label is a corpus term ("Cookie-Einstellungen" --> "cookieeinstellungen")
+ * - "words": a run of whole words is a corpus term ("Manage cookie preferences" --> "preferences")
+ * - "substring": a term occurs inside a word ("Datenschutzeinstellungen \u00e4ndern" --> "datenschutzeinstellungen")
+ *
+ * @param {string} text - button label
+ * @returns {{ matchType: string, term: string }|null} - the longest matching term of the strongest match type
+ */
+function matchSettingsTerm(text) {
+    const normalized = normalizeText(text);
+    if (!normalized) {
+        return null;
+    }
+
+    if (SETTINGS_TERMS_SET.has(normalized)) {
+        return { matchType: "exact", term: normalized };
+    }
+
+    const words = tokenizeLabel(text);
+    let wordsTerm = null;
+    for (let start = 0; start < words.length; start++) {
+        let run = "";
+        for (let end = start; end < words.length; end++) {
+            run += words[end];
+            if (SETTINGS_TERMS_SET.has(run) && (!wordsTerm || run.length > wordsTerm.length)) {
+                wordsTerm = run;
+            }
+        }
+    }
+    if (wordsTerm) {
+        return { matchType: "words", term: wordsTerm };
+    }
+
+    let substringTerm = null;
+    for (const term of SETTINGS_TERMS) {
+        if (normalized.includes(term) && (!substringTerm || term.length > substringTerm.length)) {
+            substringTerm = term;
+        }
+    }
+    return substringTerm ? { matchType: "substring", term: substringTerm } : null;
+}
+
+/**
+ * Picks the most likely settings button from the extracted buttons and anchors.
+ *
+ * All candidates are collected first and then ranked. Before, the first <button> match in DOM order won,
+ * and the first <a> match only served as a fallback, so site navigation that came first in the DOM
+ * ("MORE", "GRID SETTINGS", "Apps and more") beat the real CMP button.
+ *
+ * Ranking (first difference decides):
+ * 1. Generic "more" terms last: terms of at most GENERIC_TERM_MAX_LENGTH characters
+ *    (currently "more", "mere", "mehr", "mais", "了解更多") also label site navigation ("MORE", "SEE MORE"),
+ *    so any other match beats them. They are kept as a last resort.
+ * 2. Exact label match before partial matches.
+ * 3. Longer (more specific) matched term first: "managesettings" beats "openmenu".
+ * 4. <button> before <a> (kept from the original logic, now only a tie-breaker).
+ * 5. "words" match before "substring" match.
+ * 6. DOM order.
+ *
+ * @param {Array} buttons - extracted buttons (frame_extractor.js)
+ * @returns {{ button: Object, matchType: string, term: string }|null}
+ */
+function selectSettingsButton(buttons) {
+    const candidates = [];
+
+    (buttons || []).forEach((btn, index) => {
+        if (btn.tag !== "BUTTON" && btn.tag !== "A") {
+            return;
+        }
+
+        //Max length 30 chars: real settings button labels are short.
+        //Prevents false positives on long texts (like IAB purpose descriptions)
+        //(e.g. "storing or accessing information on an end device")
+        //which contain short substrings from the settings word corpus.
+        if (normalizeText(btn.text).length >= 30) {
+            return;
+        }
+
+        const match = matchSettingsTerm(btn.text);
+        if (!match) {
+            return;
+        }
+
+        if (NON_SETTINGS_COMPLETION_TERMS_REGEX.test(btn.text)) {
+            console.error(`Settings match "${btn.text}" dismissed because it looks like a save/submit/close action instead of a settings opener.`);
+            return;
+        }
+
+        let href = "";
+        if (btn.attributes) {
+            href = btn.attributes.href || btn.attributes["data-href"] || btn.attributes["data-url"] || "";
+        }
+        href = href.toLowerCase();
+
+        const isRealNavigation =
+            href.startsWith("http") ||
+            href.includes("policy") ||
+            href.includes("privacy");
+
+        if (isRealNavigation) {
+            console.error(`Settings match "${btn.text}" dismissed due to it being a real navigation element!`);
+            return;
+        }
+
+        candidates.push({ button: btn, index, ...match });
+    });
+
+    const tagRank = btn => (btn.tag === "BUTTON" ? 0 : 1);
+    const typeRank = { exact: 0, words: 1, substring: 2 };
+
+    const genericRank = candidate => (candidate.term.length <= GENERIC_TERM_MAX_LENGTH ? 1 : 0);
+
+    candidates.sort((a, b) =>
+        (genericRank(a) - genericRank(b)) ||
+        ((a.matchType === "exact" ? 0 : 1) - (b.matchType === "exact" ? 0 : 1)) ||
+        (b.term.length - a.term.length) ||
+        (tagRank(a.button) - tagRank(b.button)) ||
+        (typeRank[a.matchType] - typeRank[b.matchType]) ||
+        (a.index - b.index)
+    );
+
+    for (const candidate of candidates.slice(0, 5)) {
+        console.error(`Settings candidate: [${candidate.button.tag}] "${candidate.button.text}" --> ${candidate.matchType} match on "${candidate.term}"`);
+    }
+
+    return candidates.length > 0 ? candidates[0] : null;
 }
 
 /**
@@ -179,62 +334,13 @@ async function extractStructuredDom(url) {
 
         for (const result of results) {
             if (!settingsExtracted) {
-                let settingsButton = null;
-                let fallbackAnchorMatch = null;
+                const settingsMatch = selectSettingsButton(result.data.buttons);
+                const settingsButton = settingsMatch ? settingsMatch.button : null;
 
-                for (const btn of result.data.buttons) {
-                    if (btn.tag === "BUTTON" || btn.tag === "A") {
-                        const loweredButtonText = btn.text.toLowerCase();
-                        const normalizedBtnText = normalizeText(btn.text);
-
-                        //Max length 30 chars: real settings button labels are short.
-                        //Prevents false positives on long texts (like IAB purpose descriptions)
-                        //(e.g. "storing or accessing information on an end device")
-                        //which contain short substrings from the settings word corpus.
-                        if (SETTINGS_TERMS_REGEX.test(loweredButtonText) && normalizedBtnText.length < 30) {
-                            console.error(`Settings match: "${btn.text}" --> lowered: "${loweredButtonText}"`);
-
-                            if (NON_SETTINGS_COMPLETION_TERMS_REGEX.test(btn.text)) {
-                                console.error("Settings match dismissed because it looks like a save/submit/close action instead of a settings opener.");
-                                continue;
-                            }
-                            
-                            let href = "";
-                            if (btn.attributes) {
-                                href = btn.attributes.href || btn.attributes["data-href"] || btn.attributes["data-url"] || "";
-                            }
-                            href = href.toLowerCase();
-                            
-                            const isRealNavigation = 
-                                href.startsWith("http") || 
-                                href.includes("policy") || 
-                                href.includes("privacy")
-                            
-                            if (isRealNavigation) {
-                                console.error("Settings Match dismissed due to it being a real navigation element!")
-                                continue;
-                            }
-
-                            //buttons are prioritized over ankers
-                            if (btn.tag === "BUTTON") {
-                                settingsButton = btn;
-                                break;
-
-                            } else if (btn.tag === "A") {
-                                if (!fallbackAnchorMatch) {
-                                    fallbackAnchorMatch = btn;
-                                    console.error("Settings button search: Found <a> match, saving as fallback but continuing search...");
-                                }
-                            }
-                        }
-                    }
+                if (settingsButton) {
+                    console.error(`Settings match: [${settingsButton.tag}] "${settingsButton.text}" (${settingsMatch.matchType} match on "${settingsMatch.term}")`);
                 }
 
-                if (!settingsButton && fallbackAnchorMatch) {
-                    settingsButton = fallbackAnchorMatch;
-                    console.error("Using <a> tag fallback for settings button.");
-                }
-                
                 let shouldTryLlmFallback = false;
 
                 if (settingsButton) {
@@ -346,23 +452,28 @@ function printExtractionSummary(results) {
     console.error("========================================\n");
 }
 
-(async () => {
-    loadEnvFromProjectRoot();
+//Run only when started as a script, so the matching helpers can be required in tests.
+if (require.main === module) {
+    (async () => {
+        loadEnvFromProjectRoot();
 
-    const cliUrl = process.argv[2];
-    const testUrl = "https://claude.ai";
-    const url = cliUrl || testUrl;
+        const cliUrl = process.argv[2];
+        const testUrl = "https://claude.ai";
+        const url = cliUrl || testUrl;
 
-    if (!url) {
-        console.error("No URL provided. Use process.argv[2] or EXTRACT_DOM_TEST_URL.");
-        process.exit(1);
-    }
+        if (!url) {
+            console.error("No URL provided. Use process.argv[2] or EXTRACT_DOM_TEST_URL.");
+            process.exit(1);
+        }
 
-    const foundData = await extractStructuredDom(url);
-    if (foundData) {
-        console.error("foundData was filled with a value");
-    }
-})();
+        const foundData = await extractStructuredDom(url);
+        if (foundData) {
+            console.error("foundData was filled with a value");
+        }
+    })();
+}
+
+module.exports = { normalizeText, matchSettingsTerm, selectSettingsButton };
 
 //Some URLs for testing:
 //https://usercentrics.com

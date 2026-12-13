@@ -243,3 +243,44 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   `extraction_node` returned no message; the new one returns the failure message.
 - Behavior change: the agent's input changes in these two failure cases only; the model now knows
   that the extraction failed and can, for example, use `analyze_screenshot` or abort.
+
+## C-12: Match settings buttons on normalized labels and rank all candidates
+- Date: 2026-12-13
+- File: `src/tools/extract-dom/main.js` (`normalizeText`, new `tokenizeLabel`, `matchSettingsTerm`,
+  `selectSettingsButton`); comments in `evaluation/testset_v2/screen_sites.js`.
+- Problem:
+  - The settings corpus (Consent Observatory) stores whole labels without spaces (`managecookies`),
+    but the regex was tested against the lowered label with spaces. Multi-word terms never matched;
+    almost all matches came from short substrings, e.g. `more` in "SEE MORE" or "Apps and more".
+  - The first `<button>` match in DOM order won; an `<a>` match was only a fallback. Site
+    navigation that came first in the DOM beat the CMP button.
+  - `normalizeText` removed every non-Latin letter, so Greek or Cyrillic labels became "".
+  - Thesis logs: "MORE" was clicked 8 times (Kimi), plus "grid settings", "apps and more",
+    "maison & jardin" and similar site controls.
+- Change:
+  - `normalizeText` keeps letters and digits of all scripts (Unicode classes) and removes accents.
+  - The corpus terms are normalized the same way. A label matches "exact" (whole label is a term),
+    "words" (a run of whole words is a term) or "substring" (term inside a word, e.g. German compounds).
+  - All candidates are collected and ranked: generic "more" terms (at most 4 characters: more, mere,
+    mehr, mais, 了解更多) last, then exact before partial, then longer term, then `<button>` before
+    `<a>`, then words before substring, then DOM order. The 30-character limit, the anti-trigger
+    regex and the navigation-href filter are unchanged.
+  - `main.js` only runs when started as a script and exports the matching helpers for tests.
+  - `screen_sites.js` keeps the old matching on purpose (screening is finished and must be reproducible);
+    only its comments now say so.
+- Verification (no LLM, no live sites):
+  - Replay of the old and new selection on all 357 initial button lists in the thesis extraction logs
+    (3 models): the choice changes on 19 sites. Clearly better (CMP control instead of site control):
+    howtogeek, makeuseof, gamerant, screenrant, thegamer ("MORE" -> consentmanager "Settings",
+    `#cmpwrapper >>> .cmpboxbtn`), arstechnica, arte, perplexity, leboncoin, mediamarkt, ryanair,
+    termsfeed, taz.de (no candidate before -> "Selbst auswählen"). Probably worse: bing (Danish feed
+    card instead of `#bnp_btn_preference`), svt.se (footer cookie button instead of
+    `#CookieConsent_settings`), zdf.de (bare `a` instead of the "Einstellen" button), twitch.tv
+    ("More Options" instead of "Customize"). Unclear: pornhub, t-online. In these cases the label alone
+    cannot tell banner from page content; restricting the search to the banner would.
+  - Local fixture pages in WSL (old vs new `main.js`): with a nav link "MORE" before an `<a>`
+    "Settings", the old code clicked "MORE" and returned the page itself as settings (0 checkboxes);
+    the new code clicks "Settings" and returns the 3 checkboxes. With a `<button>` "Cookie settings"
+    both versions return the same settings.
+- Behavior change: the settings button that extract-dom clicks changes on about one site in six, and
+  with it the `settings` data the agent receives.

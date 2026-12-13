@@ -445,6 +445,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   viewport is fixed, screening must use the fixed viewport, so O-09 must be decided before screening.
 - Update 2026-12-13: code changes after the thesis are logged in `docs/code_changes.md` (C-xx);
   C-02 changes how timed-out Node.js/Chrome processes are stopped (no effect on agent decisions).
+- Update 2026-12-13 (C-12): extract-dom now selects the settings button differently, so the agent
+  receives different `settings` data on some sites; this is an additional difference to the thesis runs.
 
 ## O-10: Symmetric manual verification by design
 - Status: deferred to the evaluation phase (still open).

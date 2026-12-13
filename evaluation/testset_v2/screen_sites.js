@@ -39,6 +39,7 @@ const CORPUS_CATEGORY = {
 };
 
 //same anti-trigger list as in extract-dom/main.js, used to keep the settings detection identical
+//to main.js as it was during screening (the settings matching in main.js changed later, C-12)
 const NON_SETTINGS_COMPLETION_TERMS_REGEX = /\b(save|submit|close|continue|finish|confirm|apply|accept|agree|consent|allow|okay|ok)\b/i;
 
 //marks a reject match as an "essential cookies only" interface (D-03), applied on normalized text
@@ -84,7 +85,8 @@ function loadCorpus() {
 }
 
 /**
- * Normalizes button text for robust matching (identical to normalizeText() in extract-dom/main.js).
+ * Normalizes button text for robust matching (identical to normalizeText() in extract-dom/main.js
+ * as it was during screening; main.js changed later, C-12).
  * Example: "Cookie Settings" --> "cookiesettings"
  *
  * @param {string} text - text string to normalize
@@ -169,7 +171,8 @@ function classifyButtons(buttons, corpus) {
             summary.acceptButtons.push({ ...compact, term: match.term, matchType: match.matchType });
         }
 
-        //settings detection mirrors extract-dom/main.js (regex + 30-char limit + anti-triggers)
+        //settings detection mirrors extract-dom/main.js as it was during screening (regex + 30-char limit + anti-triggers);
+        //intentionally not updated with C-12, so a re-run reproduces the screening signals
         if ((btn.tag === "BUTTON" || btn.tag === "A")
             && SETTINGS_TERMS_REGEX.test(text.toLowerCase())
             && normalizedBtnText.length < 30
