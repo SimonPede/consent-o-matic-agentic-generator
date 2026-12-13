@@ -38,6 +38,17 @@ def tool_node(state: dict) -> dict:
     state_updates = {}
     
     for tool_call in state["messages"][-1].tool_calls:
+        #An unknown tool name (hallucinated by the model) used to raise a KeyError that aborted the run.
+        #It is answered with an error ToolMessage instead, so every tool call gets a response and the model can correct itself.
+        if tool_call["name"] not in tools_by_name:
+            unknown_tool_error = (
+                f"Unknown tool '{tool_call['name']}'. Available tools: {', '.join(tools_by_name)}."
+            )
+            state_updates["error_history"] = [unknown_tool_error]
+            state_updates["last_error"] = unknown_tool_error
+            results.append(ToolMessage(content=json.dumps({"error": unknown_tool_error}), tool_call_id=tool_call["id"]))
+            continue
+
         target_tool = tools_by_name[tool_call["name"]]
         
         if tool_call["name"] == "test_rule":

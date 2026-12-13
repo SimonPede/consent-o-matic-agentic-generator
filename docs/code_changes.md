@@ -192,3 +192,17 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   tested draft. The Kimi cases include usercentrics.com, the known false positive of the thesis,
   and theconversation.com (accept-only banner in the test set v2 screening).
 - Behavior change: none for the agent; one additional log column.
+
+## C-09: Answer unknown tool names with an error instead of crashing
+- Date: 2026-12-13
+- File: `src/agent/graph.py` (`tool_node`).
+- Problem: `tool_node` looked up every tool call with `tools_by_name[tool_call["name"]]`. A tool
+  name that does not exist (hallucinated by the model) raised a `KeyError`, which aborted the run.
+- Change: an unknown tool call is answered with a `ToolMessage` `{"error": "Unknown tool '<name>'.
+  Available tools: ..."}` (same `tool_call_id`) and recorded in `last_error`/`error_history`; the
+  other tool calls of the same message are processed as before.
+- Verification (WSL, no LLM, stubbed `test_rule`): a message with a valid `test_rule` call and an
+  unknown `click_element` call raised `KeyError: 'click_element'` with the previous `tool_node`;
+  now both calls get a ToolMessage (the test result and the error).
+- Behavior change: only when the model calls a tool that does not exist; the run continues and
+  the model sees the list of available tools.
