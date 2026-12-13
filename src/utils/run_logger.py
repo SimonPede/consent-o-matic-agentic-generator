@@ -91,6 +91,8 @@ def _derive_auto_success_failure_reasons(
         reasons.append("max_auto_resumes_reached")
     if state.get("model_aborted") == True:
         reasons.append("model_aborted")
+    if state.get("aborted_exception") == True:
+        reasons.append("exception")
 
     return reasons
 

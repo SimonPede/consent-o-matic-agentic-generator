@@ -206,3 +206,24 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   now both calls get a ToolMessage (the test result and the error).
 - Behavior change: only when the model calls a tool that does not exist; the run continues and
   the model sees the list of available tools.
+
+## C-10: Log the reached state when a run ends with an exception
+- Date: 2026-12-13
+- Files: `batch_runner.py` (`run_single`), `src/utils/run_logger.py` (failure reasons).
+- Problem: when the graph raised an exception (e.g. LLM API error, context window exceeded, an
+  LLM request timeout since C-06), `run_single` logged a fixed placeholder state: `llm_calls` 0,
+  no test result, no rule draft, `cmp_type` "UNDETECTED", extraction time 0. Everything the run had
+  done was lost in the logs. Thesis evidence: Kimi on wp.pl (`ContextWindowExceededError`) is logged
+  with `llm_calls` 0, although the context window can only overflow after many calls.
+- Change: like the timeout and crash paths, the exception path loads the last checkpoint state
+  (`agent.get_state(config)`) and logs it; the placeholder is only used if no state exists.
+  `last_error` becomes `ABORTED: exception (<ExceptionType>): <message>` (the original message is
+  still contained), the new state flag `aborted_exception` adds the failure reason `exception` to
+  `auto_success_failure_reasons`, and `suspected_stuck_reason` is filled as in the other paths.
+- Verification (WSL, no LLM): a small graph with the real routing, a fake LLM that raises
+  "ContextWindowExceededError" on call 6 and a fake test tool; the previous `run_single` logged
+  `llm_calls` 0, `test_rule_count` 0, no draft, `cmp_type` UNDETECTED, extraction time 0; the new one
+  logs `llm_calls` 5, `test_rule_count` 5, the rule draft, `cmp_type` OneTrust, extraction time 12.5 s
+  and the failure reason `exception`.
+- Behavior change: none for the agent; exception runs are logged with their real state. The
+  `last_error` text of such runs has the new prefix.

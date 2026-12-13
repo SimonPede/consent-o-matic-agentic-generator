@@ -230,12 +230,28 @@ def run_single(agent, url: str, thread_id: str, timeout_seconds: int) -> None:
         except Exception as e:
             print(f"\nERROR in run_single: {e}")
             duration = time.perf_counter() - start_time
-            
+
+            #Log the state reached before the exception (last checkpoint), like the timeout and crash paths do.
+            #Before, a fixed placeholder state was logged (llm_calls 0, no test result, no rule draft), so e.g. a
+            #context-window error after many calls looked like a run that never started.
+            try:
+                exception_state = dict(agent.get_state(config).values)
+            except Exception as state_error:
+                print(f"Could not load the checkpoint state after the exception: {state_error}")
+                exception_state = {}
+            if not exception_state:
+                exception_state = {
+                    "url": url, "batch_mode": True, "llm_calls": 0,
+                    "final_result": None, "last_test_result": None,
+                    "human_review_count": 0, "cmp_type": "UNDETECTED", "extraction_duration_seconds": 0.0,
+                    "model_aborted": False, "abort_reason": "", "suspected_stuck_reason": "", "current_rule_draft": "",
+                }
+            exception_state["last_error"] = f"ABORTED: exception ({type(e).__name__}): {e}"
+            exception_state["aborted_exception"] = True
+            exception_state["suspected_stuck_reason"] = exception_state.get("suspected_stuck_reason") or detect_stuck_reason_from_state(exception_state)
+
             log_run(
-                {"url": url, "batch_mode": True, "llm_calls": 0, "last_error": str(e),
-                "final_result": None, "last_test_result": None,
-                "human_review_count": 0, "cmp_type": "UNDETECTED", "extraction_duration_seconds": 0.0,
-                "model_aborted": False, "abort_reason": "", "suspected_stuck_reason": "", "current_rule_draft": ""},
+                exception_state,
                 duration_seconds=duration,
                 model_name=MODEL_NAME,
                 few_shot_config=FEW_SHOT_CONFIG
