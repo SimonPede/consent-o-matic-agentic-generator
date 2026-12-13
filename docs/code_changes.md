@@ -48,3 +48,47 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
 - Behavior change: none for the agent's decisions, prompts or logged metrics. A timed-out tool
   call now takes up to 10 s longer before it returns its timeout error. Part of the system state
   that differs from the thesis runs (O-09).
+
+## C-03: analyze_screenshot returns script failures as tool errors instead of crashing
+- Date: 2026-12-13
+- File: `src/tools/analyze_screenshot.py` (handling of the `analyze_screenshot.js` output).
+- Problem: failures of the screenshot script raised exceptions inside the tool instead of returning
+  an error to the LLM. `tool_node` does not catch them, so they propagated out of the graph and
+  `run_single` logged the whole run as failed (state lost, `llm_calls` 0).
+  1. Timeout after 300 s: `subprocess.TimeoutExpired` was not caught (`test_rule` catches it).
+  2. Empty output: `lines[-1]` was read before the `if not lines` check, so an `IndexError` was
+     raised and the intended error message was unreachable.
+  3. Non-JSON output: `json.loads` raised a `JSONDecodeError`.
+  4. Puppeteer errors reported by the script (`{"error": ...}`, e.g. navigation failures) were
+     replaced by the generic "No screenshot data received from browser".
+- Change: all four cases return a JSON error string (`{"error": ...}`); the output check now
+  comes before parsing, and the script's own error message is passed on.
+- Verification (WSL, no vision call): with a stubbed script runner, timeout, empty output, invalid
+  JSON and a script error each return the expected `{"error": ...}`; a real call on
+  `https://does-not-exist.invalid` returns
+  `{"error": "Puppeteer Error in analyze_screenshot: net::ERR_NAME_NOT_RESOLVED at ..."}`.
+  Before the change, cases 1 to 3 raised and case 4 returned the generic message.
+- Behavior change: only on failures of the screenshot script. The LLM now receives an error
+  message and the run continues, where before the run aborted. Successful calls are unchanged.
+
+## C-04: analyze_screenshot returns vision errors as JSON strings
+- Date: 2026-12-13
+- File: `src/tools/analyze_screenshot.py` (end of the vision call).
+- Problem: the error paths of the vision call returned Python dicts (`{"error": ...}`), copied
+  from `src/utils/call_vision.py`, where dicts are correct because `tool_node` uses that result
+  directly. A LangChain tool, however, hands its return value unchanged to `tool_node`, which
+  calls `json.loads()` on it. For a dict this raises a `TypeError` ("the JSON object must be str,
+  bytes or bytearray, not dict"); `tool_node` only catches `JSONDecodeError`, so any vision API
+  or network error aborted the whole run. In addition, the `try`/`except json.JSONDecodeError`
+  around `return cleaned_response` could never trigger, because nothing was parsed there.
+- Change: the vision answer is validated with `json.loads` and returned unchanged if it is valid
+  JSON; invalid JSON and exceptions return `json.dumps({"error": ...})`.
+- Verification (WSL, no real vision call): a failing vision request (closed local port) returned
+  a dict and reproduced the uncaught `TypeError` before the change; after it, the tool returns a
+  JSON string that `json.loads` accepts. A stubbed valid answer in a markdown code fence is
+  returned as the bare JSON object (as before); a stubbed non-JSON answer returns
+  `{"error": "Vision response was not valid JSON: ..."}`.
+- Behavior change: vision API errors no longer abort the run; the LLM receives the error message.
+  For a non-JSON vision answer the error text in the tool message and in `last_error` changes
+  from "Screenshot tool returned invalid JSON: ..." (set by `tool_node`) to "Vision response was
+  not valid JSON: ...". Valid answers are unchanged.

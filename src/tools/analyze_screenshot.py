@@ -1,3 +1,4 @@
+import subprocess
 import json
 import os
 import requests
@@ -66,18 +67,30 @@ def analyze_screenshot(url: str) -> str:
     
     script_path = os.path.join(os.path.dirname(__file__), "analyze_screenshot.js")
 
-    #run_node_script stops the script with SIGTERM before SIGKILL, so Chrome is closed on a timeout
-    result = run_node_script(["node", script_path, url], timeout=300)
+    #run_node_script stops the script with SIGTERM before SIGKILL, so Chrome is closed on a timeout.
+    #A timeout is returned as a tool error (like test_rule) instead of raising, so it does not abort the whole run.
+    try:
+        result = run_node_script(["node", script_path, url], timeout=300)
+    except subprocess.TimeoutExpired:
+        return json.dumps({"error": "Screenshot script timed out after 300s"})
 
     lines = [line for line in result.stdout.strip().splitlines() if line]
-    
-    node_output = json.loads(lines[-1])
-    base64_image = node_output.get("screenshot")
-    
+
+    #check for output BEFORE parsing it, otherwise an empty output raises an IndexError
     if not lines:
         return json.dumps({"error": "No output received from headless browser script"})
-    
+
+    try:
+        node_output = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return json.dumps({"error": f"Screenshot script returned invalid JSON: {lines[-1][:100]}"})
+    base64_image = node_output.get("screenshot")
+
     if not base64_image:
+        #pass on the Puppeteer error of analyze_screenshot.js (e.g. navigation timeout) instead of hiding it
+        script_error = node_output.get("error")
+        if script_error:
+            return json.dumps({"error": script_error})
         return json.dumps({"error": "No screenshot data received from browser"})
     
     ollama_url = os.getenv("OLLAMA_BASE_URL")
@@ -175,9 +188,12 @@ def analyze_screenshot(url: str) -> str:
             
         cleaned_response = response_text.replace("```json", "").replace("```JSON", "").replace("```", "").strip()
         
+        #A tool must return a string: tool_node parses the result with json.loads, which raises an
+        #uncaught TypeError for a dict. The response is only validated here and returned unchanged.
         try:
-            return cleaned_response
+            json.loads(cleaned_response)
         except json.JSONDecodeError:
-            return {"error": f"Vision response was not valid JSON: {response_text[:200]}"}
+            return json.dumps({"error": f"Vision response was not valid JSON: {response_text[:200]}"})
+        return cleaned_response
     except Exception as e:
-        return {"error": f"Vision analysis failed: {str(e)}"}
+        return json.dumps({"error": f"Vision analysis failed: {str(e)}"})
