@@ -339,6 +339,20 @@ async function extractFromFrame(frame, selectors, selectorsMap, cmpType = null) 
          *                         pathological cases of deeply nested Shadow DOM hosts)
          * @returns {{ selector: string, selectorConfidence: string }}
          */
+        /**
+         * Escapes a value for a double-quoted CSS attribute selector ([attr="value"]).
+         * Without it, a label such as 'Say "no"' produced an invalid selector.
+         *
+         * @param {string} value - attribute value
+         * @returns {string}
+         */
+        function escapeCssString(value) {
+            return String(value)
+                .replace(/\\/g, "\\\\")
+                .replace(/"/g, '\\"')
+                .replace(/\r?\n/g, "\\a ");
+        }
+
         function generateDeepSelector(el, searchRoot = document, depth = 0) {
             //TODO: Evaluate optimal classCount threshold empirically (currently <= 5).
 
@@ -371,12 +385,13 @@ async function extractFromFrame(frame, selectors, selectorsMap, cmpType = null) 
             }
 
             const selector = escapedId ? `#${escapedId}`
-                : el.getAttribute("aria-label") ? `[aria-label="${el.getAttribute("aria-label")}"]`
+                : el.getAttribute("aria-label") ? `[aria-label="${escapeCssString(el.getAttribute("aria-label"))}"]`
                     : escapedFirstClass && classCount === 1 ? `.${escapedFirstClass}` //unique
                         : escapedFirstClass && classCount <= 5 ? `.${escapedFirstClass}` //acceptable
                             : el.tagName.toLowerCase();
 
-            selectorConfidence = escapedId ? "very high"
+            //declared locally; before, the undeclared assignment created a global variable in the page
+            const selectorConfidence = escapedId ? "very high"
                 : el.getAttribute("aria-label") ? "high"
                     : escapedFirstClass && classCount === 1 ? "medium"
                         : escapedFirstClass ? "low" : "very low";

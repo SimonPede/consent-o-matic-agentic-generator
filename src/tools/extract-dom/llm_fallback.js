@@ -17,6 +17,9 @@ function cleanHtml(html) {
 
 const MAX_FALLBACK_HTML_CHARS = 70000;
 const LLM_FALLBACK_TIMEOUT_MS = 180000; //3min
+//Picking the settings button is a lookup, not a creative task: request deterministic sampling.
+//Providers that reject the parameter (some models only allow their default) are retried without it.
+const LLM_FALLBACK_TEMPERATURE = 0;
 
 function buildEndpoint(baseUrl, suffix) {
     if (!baseUrl) {
@@ -63,7 +66,9 @@ async function findSettingsButtonViaLlm(html) {
 
     const ollamaUrl = process.env.OLLAMA_BASE_URL || "";
     const ollamaBearerToken = process.env.OLLAMA_BEARER_TOKEN || "";
-    const ollamaModelName = process.env.OLLAMA_MODEL_NAME || process.env.LLM_FALLBACK_NAME || "";
+    //The dedicated fallback model wins, as for LiteLLM; the main Ollama model is only used if none is set.
+    //Before, OLLAMA_MODEL_NAME came first, so with Ollama the fallback always used the main agent model.
+    const ollamaModelName = process.env.LLM_FALLBACK_NAME || process.env.OLLAMA_MODEL_NAME || "";
 
     const liteLlmEndpoint = buildEndpoint(liteLlmUrl, "/chat/completions");
     const ollamaEndpoint = buildEndpoint(ollamaUrl, "/api/generate");
@@ -92,7 +97,7 @@ async function findSettingsButtonViaLlm(html) {
                 return null;
             }
             if (!liteLlmModelName) {
-                console.error("findSettingsButtonViaLlM skipped: missing LITELLM_MODEL_NAME.");
+                console.error("findSettingsButtonViaLlM skipped: missing LLM_FALLBACK_NAME.");
                 return null;
             }
 
@@ -101,17 +106,26 @@ async function findSettingsButtonViaLlm(html) {
                 headers.Authorization = `Bearer ${liteLlmApiKey}`;
             }
 
-            const response = await fetchWithTimeout(liteLlmEndpoint, {
+            const requestLiteLlm = (withTemperature) => fetchWithTimeout(liteLlmEndpoint, {
                 method: "POST",
                 headers,
                 body: JSON.stringify({
                     model: liteLlmModelName,
                     messages: [{ role: "user", content: prompt }],
+                    ...(withTemperature ? { temperature: LLM_FALLBACK_TEMPERATURE } : {})
                 })
             }, LLM_FALLBACK_TIMEOUT_MS);
 
+            let response = await requestLiteLlm(true);
+            let errorBody = response.ok ? "" : await response.text();
+
+            if (!response.ok && response.status >= 400 && response.status < 500 && /temperature/i.test(errorBody)) {
+                console.error(`LiteLLM rejected temperature ${LLM_FALLBACK_TEMPERATURE} (${response.status}); retrying with the provider default.`);
+                response = await requestLiteLlm(false);
+                errorBody = response.ok ? "" : await response.text();
+            }
+
             if (!response.ok) {
-                const errorBody = await response.text();
                 console.error(`LiteLLM call failed: ${response.status} ${response.statusText}`);
                 console.error(`LiteLLM error body: ${errorBody.slice(0, 1500)}`);
             } else {
@@ -139,7 +153,8 @@ async function findSettingsButtonViaLlm(html) {
                 body: JSON.stringify({
                     model: ollamaModelName,
                     prompt,
-                    stream: false
+                    stream: false,
+                    options: { temperature: LLM_FALLBACK_TEMPERATURE }
                 })
             }, LLM_FALLBACK_TIMEOUT_MS);
 

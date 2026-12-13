@@ -124,6 +124,8 @@ Notes:
 - Text generation in the main agent uses `LITELLM_MODEL_NAME` or `OLLAMA_MODEL_NAME` (depending on backend).
 - Vision analysis uses **only** `VISION_MODEL_NAME`.
 - `LLM_FALLBACK_NAME` is used by the extract-dom settings fallback (`llm_fallback.js`) and is intentionally separated from the main agent model.
+  Like `VISION_MODEL_NAME`, it is sent to the provider selected by `LLM_BACKEND`: with `LLM_BACKEND=ollama` it must name an Ollama model
+  (if it is unset, the fallback uses `OLLAMA_MODEL_NAME`). The fallback requests temperature 0 and retries without it if the provider rejects the parameter.
 - In this setup, the SDK-based main agent call typically uses `openai/...` model naming, while raw HTTP fallback/vision calls use `natai/...` model group naming.
 
 > All runs are automatically traced to LangSmith when `LANGSMITH_TRACING=true` is set. To disable tracing, set it to `false` — no data will leave your machine.

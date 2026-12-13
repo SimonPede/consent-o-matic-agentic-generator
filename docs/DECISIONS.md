@@ -451,6 +451,9 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   settings, and keeps the banner data when the settings click fails.
 - Update 2026-12-13 (C-14): the extraction output has two new fields per frame (`settingsStatus`,
   `settingsAttempts`), so the agent's input format differs from the thesis runs.
+- Update 2026-12-13 (C-15): the settings LLM fallback requests temperature 0, and Ollama runs use
+  `LLM_FALLBACK_NAME` instead of the main model (thesis Gemma runs used the main model). The fallback
+  model and its sampling must be recorded with the frozen system.
 
 ## O-10: Symmetric manual verification by design
 - Status: deferred to the evaluation phase (still open).

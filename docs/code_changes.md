@@ -342,3 +342,31 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   `no_controls` and `error` were not triggered by a fixture.
 - Behavior change: the agent receives two more fields per frame (a few hundred characters) and knows
   whether the settings are off-page or simply not found.
+
+## C-15: Small extract-dom fixes (selector escaping, global variable, fallback sampling and model)
+- Date: 2026-12-13
+- Files: `src/tools/extract-dom/frame_extractor.js`, `src/tools/extract-dom/llm_fallback.js`, `README.md`.
+- Changes:
+  - `generateDeepSelector` assigned `selectorConfidence` without a declaration, which created
+    `window.selectorConfidence` in the inspected page. It is now a local `const`.
+  - The `[aria-label="..."]` selector inserted the label unescaped; a `"` or line break in the label
+    produced an invalid selector. Backslashes, quotes and line breaks are now escaped (`escapeCssString`).
+  - The settings LLM fallback sent no temperature (provider default, often 1.0). It now requests
+    temperature 0 (LiteLLM: `temperature`, Ollama: `options.temperature`). If LiteLLM answers with a
+    4xx error that mentions the temperature (some models only accept their default), the request is
+    repeated once without it, so the fallback keeps working for such models.
+  - With `LLM_BACKEND=ollama`, the fallback used `OLLAMA_MODEL_NAME` before `LLM_FALLBACK_NAME`, i.e.
+    always the main agent model. `LLM_FALLBACK_NAME` now comes first (as for LiteLLM); the main model is
+    only used if it is unset. The skip message named `LITELLM_MODEL_NAME` instead of `LLM_FALLBACK_NAME`.
+  - README: `LLM_FALLBACK_NAME` must name an Ollama model for Ollama runs, like `VISION_MODEL_NAME`.
+- Verification:
+  - Browser test (fixture page, WSL): old code -> `typeof window.selectorConfidence` = "string" and the
+    selector `[aria-label="Say "no" to cookies"]` is invalid; new code -> "undefined", the selector is
+    valid and finds the button. The selector confidences are unchanged.
+  - Stub server (no real LLM): LiteLLM request contains `temperature: 0`; a 400 "invalid temperature"
+    answer leads to one retry without temperature and the answer is used; another 400 error is not retried.
+    Ollama: `LLM_FALLBACK_NAME` + `OLLAMA_MODEL_NAME` set -> fallback model (old: main model);
+    only `OLLAMA_MODEL_NAME` set -> main model; both with `options.temperature: 0`.
+- Behavior change: LLM fallback answers are (more) deterministic where the provider accepts temperature 0.
+  Ollama runs (Gemma) now use the configured fallback model instead of the main model; the `.env`
+  for such runs must set `LLM_FALLBACK_NAME` to an Ollama model.
