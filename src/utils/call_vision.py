@@ -2,6 +2,10 @@ import os
 import json
 import requests
 
+#Timeout for a single vision request in seconds (also used by the analyze_screenshot tool). Generous, it only
+#stops a hanging request; the resulting exception is returned as {"error": ...} and the run continues.
+VISION_REQUEST_TIMEOUT_SECONDS = 600
+
 def call_vision(base64_image: str) -> dict:
     """
     Sends a base64-encoded screenshot taken by Puppeteer to the local Ollama vision model
@@ -80,7 +84,8 @@ def call_vision(base64_image: str) -> dict:
                         }
                     ],
                     "stream": False
-                }
+                },
+                timeout=VISION_REQUEST_TIMEOUT_SECONDS,
             )
             
             response.raise_for_status()
@@ -100,7 +105,8 @@ def call_vision(base64_image: str) -> dict:
                     "prompt": prompt,
                     "images": [base64_image],
                     "stream": False
-                }
+                },
+                timeout=VISION_REQUEST_TIMEOUT_SECONDS,
             )
         
             response.raise_for_status()

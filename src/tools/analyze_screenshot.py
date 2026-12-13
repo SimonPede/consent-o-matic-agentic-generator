@@ -5,6 +5,7 @@ import requests
 from langchain_core.tools import tool
 
 from src.utils.node_subprocess import run_node_script
+from src.utils.call_vision import VISION_REQUEST_TIMEOUT_SECONDS
 
 # ARCHITECTURAL NOTE: Tool-based Vision Extraction vs. Direct Multimodal Agent
 # 
@@ -156,7 +157,8 @@ def analyze_screenshot(url: str) -> str:
                         }
                     ],
                     "stream": False
-                }
+                },
+                timeout=VISION_REQUEST_TIMEOUT_SECONDS,
             )
             
             response.raise_for_status()
@@ -176,7 +178,8 @@ def analyze_screenshot(url: str) -> str:
                     "prompt": prompt,
                     "images": [base64_image],
                     "stream": False
-                }
+                },
+                timeout=VISION_REQUEST_TIMEOUT_SECONDS,
             )
         
             response.raise_for_status()

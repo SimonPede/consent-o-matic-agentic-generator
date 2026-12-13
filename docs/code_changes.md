@@ -120,3 +120,27 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   answer instead of a human review. This lowers `human_review_count` for such runs; the thesis
   numbers ("13/100 runs reached human review") are not directly comparable. Answers with tool calls
   on the last budgeted call still go to human review (their tool calls stay unanswered, as before).
+
+## C-06: Timeouts for LLM and vision requests
+- Date: 2026-12-13
+- Files: `src/agent/llm.py`, `src/utils/call_vision.py`, `src/tools/analyze_screenshot.py`.
+- Problem: neither the main LLM client (`ChatLiteLLM`, `ChatOllama`) nor the vision requests
+  (`requests.post`) had a timeout. A hanging request blocked the run until the batch hard timeout
+  of 1800 s. Thesis evidence: Gemma 31B on macrumors.com and wp.pl ended in the overall timeout
+  with `llm_calls` 0, i.e. a single call after the DOM extraction never returned.
+- Change:
+  - Ollama: `client_kwargs["timeout"] = 1200` s (`OLLAMA_REQUEST_TIMEOUT_SECONDS`).
+  - LiteLLM: `request_timeout = 500` s (`LITELLM_REQUEST_TIMEOUT_SECONDS`). The OpenAI client
+    used by LiteLLM retries a timed-out request twice (3 attempts, measured with a local server
+    that never answers), so the timeout applies per attempt; 500 s keeps the worst case below
+    the 1800 s hard timeout and keeps the retries for short network/server errors (decided by Simon).
+  - Vision (`call_vision`, `analyze_screenshot`): `timeout = 600` s (`VISION_REQUEST_TIMEOUT_SECONDS`
+    in `call_vision.py`); the exception is already returned as `{"error": ...}` (C-04).
+- Verification (WSL, local TCP server that accepts connections but never answers, no external
+  service): LiteLLM with a 3 s timeout raised `Timeout` after 15.8 s with 3 connections (default
+  retries), after 3.1 s with 1 connection when retries were disabled; Ollama raised `ReadTimeout`
+  after 3.1 s; `call_vision` returned `{"error": "Vision analysis failed: ..."}` after 3.0 s.
+  The configured agent model reports `request_timeout = 500`.
+- Behavior change: only for requests that take longer than the limits. A timed-out main LLM call
+  raises an exception that ends the run (logged by `run_single`, see bug B6); a timed-out vision
+  call returns an error to the agent. Normal answers are unaffected.

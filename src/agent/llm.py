@@ -11,11 +11,24 @@ LITELLM_MODEL_NAME = os.getenv("LITELLM_MODEL_NAME") or os.getenv("LLM_MODEL_NAM
 OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME") or os.getenv("LLM_MODEL_NAME")
 MODEL_NAME = OLLAMA_MODEL_NAME if LLM_BACKEND == "ollama" else LITELLM_MODEL_NAME
 
+#Timeouts for a single LLM request in seconds. Deliberately generous: they must never cut off a slow but
+#working answer (long reasoning, up to 25,000 output tokens, busy server), they only stop a request that
+#hangs. Without them, a hanging request blocked the run until the batch hard timeout of 1800 s.
+#Ollama: one attempt per request, so the full generous value applies.
+OLLAMA_REQUEST_TIMEOUT_SECONDS = 1200
+#LiteLLM: the underlying OpenAI client retries a timed-out request twice (3 attempts, measured), so the
+#value applies PER ATTEMPT. 500 s keeps the worst case (~3 x 500 s plus backoff) below the batch hard
+#timeout of 1800 s while keeping the retries for short network/server errors.
+LITELLM_REQUEST_TIMEOUT_SECONDS = 500
+
 if LLM_BACKEND == "ollama":
     llm = ChatOllama(
         model=OLLAMA_MODEL_NAME,
         base_url=os.getenv("OLLAMA_BASE_URL"),
-        client_kwargs={"headers": {"Authorization": f"Bearer {os.getenv('OLLAMA_BEARER_TOKEN', '')}"}},
+        client_kwargs={
+            "headers": {"Authorization": f"Bearer {os.getenv('OLLAMA_BEARER_TOKEN', '')}"},
+            "timeout": OLLAMA_REQUEST_TIMEOUT_SECONDS,
+        },
         reasoning=True,
         temperature=1.0,
         validate_model_on_init=True,
@@ -40,7 +53,8 @@ else:
         temperature=1.0,
         top_p = 1.0,
         max_tokens=25000,
-        streaming=False
+        streaming=False,
+        request_timeout=LITELLM_REQUEST_TIMEOUT_SECONDS,
     )
 
 def _print_response_shape(label: str, response) -> None:
