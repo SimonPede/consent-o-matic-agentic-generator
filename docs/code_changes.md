@@ -284,3 +284,36 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
     both versions return the same settings.
 - Behavior change: the settings button that extract-dom clicks changes on about one site in six, and
   with it the `settings` data the agent receives.
+
+## C-13: Detect off-page settings clicks and compare frames by identity
+- Date: 2026-12-13
+- File: `src/tools/extract-dom/settings_extractor.js` (`clickAndExtractSettings`, split into
+  `clickSettingsButton`, `extractSettingsAfterClick`, `selectAndExtractSettings`; new
+  `stripUrlFragment`, `detectOffPageSettings`; `waitForDOMStable` moved to module level).
+- Problem:
+  - New frames after the settings click were found by URL (`framesBefore.includes(f.url())`).
+    A hash change of the main frame ("MORE" -> `#latest`) made the main frame look like a new
+    settings frame, and the whole page was returned as settings (11 Kimi extractions in the thesis).
+  - A click that navigated the main frame returned the other page as settings; a click that opened
+    a new tab counted as "no effect" and left the tab open.
+  - An error during the click or the post-click analysis (e.g. an invalid selector from the LLM
+    fallback, or "Execution context was destroyed" after a late navigation) propagated to the
+    `main.js` catch and discarded the whole extraction, including the initial banner data.
+- Change:
+  - Frames are compared by identity. A settings frame candidate is an iframe that did not exist
+    before the click or now shows another document (URL without fragment changed). The main frame
+    is never a candidate; its hash changes go through the same-frame DOM diff.
+  - After the 3 s wait, a new tab (Puppeteer `popup` event) or a main frame that loaded another
+    document (fragment ignored) ends the settings extraction with `null` and a log line; popups are closed.
+  - Errors in the click or the analysis return `null` for the settings only. Pending DOM stability
+    waits are always settled, and a removed frame no longer causes an unhandled rejection.
+  - The scoring, the DOM diff and its thresholds are unchanged.
+- Verification (local fixture pages in WSL, no LLM, baseline = C-12 state):
+  - Hash link without effect: before, settings = the page itself (0 checkboxes); now `null`.
+  - Link that navigates: before, settings = the other page; now `null` ("main frame navigated").
+  - Link with `target="_blank"`: before, "no effect" and the tab stayed open; now `null` ("new tab opened").
+  - Invalid selector from the (stubbed) LLM fallback: before, the extraction failed completely
+    ("critical execution failure"); now the banner data is returned with `settings: null`.
+  - Settings in an iframe that loads a new document, and in-page settings: identical results.
+- Behavior change: fewer wrong `settings` objects for the agent (page content or another page);
+  extractions that crashed after the click now deliver the initial banner data.

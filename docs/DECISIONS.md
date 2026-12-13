@@ -447,6 +447,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   C-02 changes how timed-out Node.js/Chrome processes are stopped (no effect on agent decisions).
 - Update 2026-12-13 (C-12): extract-dom now selects the settings button differently, so the agent
   receives different `settings` data on some sites; this is an additional difference to the thesis runs.
+- Update 2026-12-13 (C-13): extract-dom no longer returns the page itself or another page as
+  settings, and keeps the banner data when the settings click fails.
 
 ## O-10: Symmetric manual verification by design
 - Status: deferred to the evaluation phase (still open).

@@ -177,6 +177,168 @@ async function getFrameState(frame, rootSelector = null) {
 }
 
 /**
+ * Removes the fragment from a URL, so a hash change ("#latest") does not count as a new document.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+function stripUrlFragment(url) {
+    try {
+        const parsed = new URL(url);
+        parsed.hash = "";
+        return parsed.href;
+    } catch (_error) {
+        return String(url || "").split("#")[0];
+    }
+}
+
+/**
+ * Detects whether a settings click led off the page: a new tab/window opened,
+ * or the main frame loaded another document (a hash change does not count).
+ *
+ * @param {Page} page - Puppeteer page instance
+ * @param {Page[]} popups - pages opened by the click (Puppeteer "popup" events)
+ * @param {string} mainUrlBefore - main frame URL before the click, without fragment
+ * @returns {string|null} - human-readable reason, or null if the click stayed on the page
+ */
+function detectOffPageSettings(page, popups, mainUrlBefore) {
+    if (popups.length > 0) {
+        return `new tab opened: ${popups.map(popup => popup.url()).join(", ")}`;
+    }
+
+    const mainUrlNow = stripUrlFragment(page.mainFrame().url());
+    if (mainUrlNow !== mainUrlBefore) {
+        return `main frame navigated: ${mainUrlBefore} -> ${mainUrlNow}`;
+    }
+
+    return null;
+}
+
+/**
+ * Wait until DOM mutations settle, or return after timeout.
+ * Reduces extraction from intermediate render states.
+ * Step-by-step behavior:
+ * 1) Start observing DOM mutations inside the target frame.
+ * 2) Every mutation resets a short "stability timer".
+ * 3) If no mutation arrives during stableTime, consider the DOM settled.
+ * 4) If mutations never settle, force-resolve after timeout to avoid hanging.
+ *
+ * @param {Frame} frame - Puppeteer frame to observe
+ * @param {number} stableTime - quiet period in ms
+ * @param {number} timeout - maximum wait in ms
+ */
+function waitForDOMStable(frame, stableTime = 500, timeout = 5000) {
+    return frame.evaluate((stableTime, timeout) => {
+        return new Promise((resolve) => {
+            //`stableTimer` represents "quiet period completed".
+            let stableTimer;
+
+            //Observe changes to subtree structure, text nodes, and attributes.
+            //If any change happens, restart the quiet-period timer.
+            const observer = new MutationObserver(() => {
+                clearTimeout(stableTimer);
+                stableTimer = setTimeout(() => {
+                    //No changes for `stableTime` ms -> DOM considered stable.
+                    observer.disconnect();
+                    resolve();
+                }, stableTime);
+            });
+
+            //Start observing from <body> for broad coverage of modal/settings UIs.
+            observer.observe(document.body, { 
+                childList: true, subtree: true, 
+                characterData: true, attributes: true 
+            });
+
+            //Initial fallback: if no mutation is emitted at all, still resolve
+            //after one stability window.
+            stableTimer = setTimeout(() => {
+                observer.disconnect();
+                resolve();
+            }, stableTime);
+
+            //Hard timeout guard: if the page keeps mutating (animations, trackers,
+            //live counters), stop waiting and continue pipeline execution.
+            setTimeout(() => {
+                observer.disconnect();
+                resolve();
+            }, timeout);
+        });
+    }, stableTime, timeout);
+}
+
+/**
+ * Clicks the settings button: shadow-DOM-aware JS click first, Puppeteer click as fallback.
+ *
+ * @param {Frame} frame - frame containing the button
+ * @param {string} selector - button selector (`>>>` supported)
+ * @param {string} textToMatch - button text used to pick among several selector matches
+ * @returns {Promise<boolean>} - true if one of the two click methods succeeded
+ */
+async function clickSettingsButton(frame, selector, textToMatch) {
+    let clickSuccess = false;
+
+    try {
+        clickSuccess = await frame.evaluate((sel, btnText) => {
+            const parts = sel.split(" >>> ");
+            let currentRoot = document;
+            let candidates = [];
+
+            for (let i = 0; i < parts.length; i++) {
+                if (i === parts.length - 1) {
+                    candidates = Array.from(currentRoot.querySelectorAll(parts[i]));
+                } else {
+                    let host = currentRoot.querySelector(parts[i]);
+                    if (!host || !host.shadowRoot) return false;
+                    currentRoot = host.shadowRoot;
+                }
+            }
+            
+            if (candidates.length === 0) return false;
+
+            let target = candidates[0];
+
+            if (btnText) {
+                const found = candidates.find(el => {
+                    const elText = (el.innerText || el.getAttribute("aria-label") || el.title || "").trim().toLowerCase();
+                    return elText.includes(btnText.toLowerCase()) || btnText.toLowerCase().includes(elText);
+                });
+                if (found) {
+                    target = found;
+                }
+            }
+
+            if (target) {
+                //Dispatch full mouse sequence for CMPs that ignore `element.click()`.
+                target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+                target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+                target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                return true;
+            }
+            return false;
+        }, selector, textToMatch);
+    } catch (err) {
+        //e.g. an invalid selector suggested by the LLM fallback; before, this aborted the whole extraction
+        console.error(`JS click raised an error: ${err.message}`);
+    }
+
+    console.error(`settings click target result - clickSuccess: ${clickSuccess}`);
+
+    if (!clickSuccess) {
+        console.error("JS Click failed. Trying Puppeteer fallback...");
+        try {
+            await frame.click(selector);
+            console.error("Puppeteer fallback click succeeded.");
+        } catch (err) {
+            console.error("Puppeteer click also failed:", err.message);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
  * Clicks a settings/preferences button and extracts the resulting DOM.
  * Separated to avoid duplication between regex-based and LLM-based
  * settings button detection paths.
@@ -186,10 +348,13 @@ async function getFrameState(frame, rootSelector = null) {
  * 2. Explicit mouse event dispatch (`mousedown`, `mouseup`, `click`).
  * 3. Puppeteer fallback via `frame.click()` if JS traversal fails.
  * 
- * After clicking, three outcomes are handled:
- * 1. New iframe(s) appear: scored via calculateFrameScore(); best candidate is extracted.
- * 2. Same frame changes significantly: extract from current frame if functional controls exist.
- * 3. No meaningful change: return null.
+ * After clicking, these outcomes are handled:
+ * 1. The click leads off the page (new tab, or the main frame loads another document): return null.
+ * 2. New iframe(s) appear or an iframe loads another document: scored via calculateFrameScore();
+ *    best candidate is extracted. The main frame is never a candidate.
+ * 3. Same frame changes significantly: extract from current frame if functional controls exist.
+ * 4. No meaningful change: return null.
+ * An error during the click or the analysis returns null instead of aborting the whole extraction.
  * 
  * @param {Frame} frame - Puppeteer frame containing the settings button
  * @param {{ selector: string, text?: string }} settingsButton - Button descriptor from regex or LLM (`>>>` supported)
@@ -207,128 +372,98 @@ async function clickAndExtractSettings(frame, settingsButton, page, cmpType) {
 
     console.error(`State snapshot scope selector: ${stateScopeSelector || "<document.body>"}`);
 
-    const framesBefore = page.frames().map(f => f.url()); //Frame URL snapshot before click.
-    const oldState = await getFrameState(frame, stateScopeSelector);
+    //Frame snapshot before the click: Frame object --> document URL (without fragment).
+    //Frames are compared by identity, not by URL: before, a hash change of the main frame
+    //(e.g. clicking a "MORE" link to "#latest") made the main frame look like a new settings frame.
+    const framesBefore = new Map(page.frames().map(f => [f, stripUrlFragment(f.url())]));
+    const mainUrlBefore = stripUrlFragment(page.mainFrame().url());
 
-    if (selector === "") {
-        console.error(`clickAndExtractSettings did not get a selector for the settings button!`)
-    } else if (textToMatch === "") {
-        console.error(`clickAndExtractSettings did not get a text for the settings button!`)
-    }
+    //Settings that open in a new tab or window are off-page (see screening criterion 6, D-17).
+    const popups = [];
+    const onPopup = popup => popups.push(popup);
+    page.on("popup", onPopup);
 
-    console.error(`settings click target - selector: ${selector}, textMatch: ${textToMatch}`);
+    try {
+        const oldState = await getFrameState(frame, stateScopeSelector);
 
-    const clickSuccess = await frame.evaluate((sel, btnText) => {
-        const parts = sel.split(" >>> ");
-        let currentRoot = document;
-        let candidates = [];
-
-        for (let i = 0; i < parts.length; i++) {
-            if (i === parts.length - 1) {
-                candidates = Array.from(currentRoot.querySelectorAll(parts[i]));
-            } else {
-                let host = currentRoot.querySelector(parts[i]);
-                if (!host || !host.shadowRoot) return false;
-                currentRoot = host.shadowRoot;
-            }
-        }
-        
-        if (candidates.length === 0) return false;
-
-        let target = candidates[0];
-
-        if (btnText) {
-            const found = candidates.find(el => {
-                const elText = (el.innerText || el.getAttribute("aria-label") || el.title || "").trim().toLowerCase();
-                return elText.includes(btnText.toLowerCase()) || btnText.toLowerCase().includes(elText);
-            });
-            if (found) {
-                target = found;
-            }
+        if (selector === "") {
+            console.error(`clickAndExtractSettings did not get a selector for the settings button!`)
+        } else if (textToMatch === "") {
+            console.error(`clickAndExtractSettings did not get a text for the settings button!`)
         }
 
-        if (target) {
-            //Dispatch full mouse sequence for CMPs that ignore `element.click()`.
-            target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-            target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-            target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-            return true;
-        }
-        return false;
-    }, selector, textToMatch);
+        console.error(`settings click target - selector: ${selector}, textMatch: ${textToMatch}`);
 
-    console.error(`settings click target result - clickSuccess: ${clickSuccess}`);
-
-    if (!clickSuccess) {
-        console.error("JS Click failed. Trying Puppeteer fallback...");
-        try {
-            await frame.click(selector);
-            console.error("Puppeteer fallback click succeeded.");
-        } catch (err) {
-            console.error("Puppeteer click also failed:", err.message);
+        const clicked = await clickSettingsButton(frame, selector, textToMatch);
+        if (!clicked) {
             return null;
         }
+
+        console.error("Waiting 3000ms after settings click before frame/diff inspection...");
+        await new Promise(resolve => setTimeout(resolve, 3000));
+
+        const offPageReason = detectOffPageSettings(page, popups, mainUrlBefore);
+        if (offPageReason) {
+            console.error(`Settings click led off the page (${offPageReason}). No settings extracted.`);
+            return null;
+        }
+
+        return await extractSettingsAfterClick(frame, page, cmpType, oldState, stateScopeSelector, framesBefore);
+    } catch (err) {
+        //The page may still change after the click (late navigation, removed iframes).
+        //Before, such an error aborted the whole extraction (main.js catch, no DOM data at all);
+        //now only the settings extraction is given up and the initial banner data is kept.
+        const offPageReason = detectOffPageSettings(page, popups, mainUrlBefore);
+        console.error(`Settings click/analysis failed${offPageReason ? ` (${offPageReason})` : ""}: ${err.message}`);
+        return null;
+    } finally {
+        page.off("popup", onPopup);
+        for (const popup of popups) {
+            await popup.close().catch(() => {});
+        }
     }
+}
 
-    //Wait until DOM mutations settle, or return after timeout.
-    //Reduces extraction from intermediate render states.
-    //Step-by-step behavior:
-    //1) Start observing DOM mutations inside the target frame.
-    //2) Every mutation resets a short "stability timer".
-    //3) If no mutation arrives during stableTime, consider the DOM settled.
-    //4) If mutations never settle, force-resolve after timeout to avoid hanging.
-    const waitForDOMStable = (frame, stableTime = 500, timeout = 5000) => {
-        return frame.evaluate((stableTime, timeout) => {
-            return new Promise((resolve) => {
-                //`stableTimer` represents "quiet period completed".
-                let stableTimer;
-
-                //Observe changes to subtree structure, text nodes, and attributes.
-                //If any change happens, restart the quiet-period timer.
-                const observer = new MutationObserver(() => {
-                    clearTimeout(stableTimer);
-                    stableTimer = setTimeout(() => {
-                        //No changes for `stableTime` ms -> DOM considered stable.
-                        observer.disconnect();
-                        resolve();
-                    }, stableTime);
-                });
-
-                //Start observing from <body> for broad coverage of modal/settings UIs.
-                observer.observe(document.body, { 
-                    childList: true, subtree: true, 
-                    characterData: true, attributes: true 
-                });
-
-                //Initial fallback: if no mutation is emitted at all, still resolve
-                //after one stability window.
-                stableTimer = setTimeout(() => {
-                    observer.disconnect();
-                    resolve();
-                }, stableTime);
-
-                //Hard timeout guard: if the page keeps mutating (animations, trackers,
-                //live counters), stop waiting and continue pipeline execution.
-                setTimeout(() => {
-                    observer.disconnect();
-                    resolve();
-                }, timeout);
-            });
-        }, stableTime, timeout);
-    };
-
-    console.error("Waiting 3000ms after settings click before frame/diff inspection...");
-    await new Promise(resolve => setTimeout(resolve, 3000));
+/**
+ * Finds and extracts the settings view after a click that stayed on the page.
+ *
+ * @param {Frame} frame - frame that contained the settings button
+ * @param {Page} page - Puppeteer page instance
+ * @param {string|null} cmpType - detected CMP name, propagated to extraction result
+ * @param {{ inputs: number, buttons: number, html: string }} oldState - getFrameState() before the click
+ * @param {string|null} stateScopeSelector - scope used for oldState
+ * @param {Map<Frame, string>} framesBefore - frames before the click --> URL without fragment
+ * @returns {Object|null} - extracted settings DOM object, or null if the click had no effect
+ */
+async function extractSettingsAfterClick(frame, page, cmpType, oldState, stateScopeSelector, framesBefore) {
     console.error("Post-click wait finished. Collecting new frames...");
-    const newFrames = page.frames().filter(f => !framesBefore.includes(f.url()));
+    //New frame = an iframe that did not exist before the click or now shows another document.
+    //The main frame is never a candidate: if it loaded another document, detectOffPageSettings() caught it.
+    const newFrames = page.frames().filter(f =>
+        f !== page.mainFrame() &&
+        (!framesBefore.has(f) || framesBefore.get(f) !== stripUrlFragment(f.url()))
+    );
     console.error(`New frame candidates detected: ${newFrames.length}`);
 
     const stablePromises = new Map();
     for (const f of newFrames) {
         console.error(`Scheduling DOM stability wait for frame: ${f.url()}`);
-        stablePromises.set(f, waitForDOMStable(f, 800, 6000));
+        //A frame that is removed while waiting rejects; that must not become an unhandled rejection.
+        stablePromises.set(f, waitForDOMStable(f, 800, 6000).catch(() => {}));
     }
 
+    try {
+        return await selectAndExtractSettings(frame, page, cmpType, oldState, stateScopeSelector, newFrames, stablePromises);
+    } finally {
+        await Promise.allSettled([...stablePromises.values()]);
+    }
+}
+
+/**
+ * Scores the new frames and extracts the best one, or falls back to a same-frame DOM diff.
+ * (Logic unchanged from the thesis version, apart from the frame candidates passed in.)
+ */
+async function selectAndExtractSettings(frame, page, cmpType, oldState, stateScopeSelector, newFrames, stablePromises) {
     //only for debugging
     try {
         await page.screenshot({ path: "after_click.png" });
@@ -364,73 +499,67 @@ async function clickAndExtractSettings(frame, settingsButton, page, cmpType) {
         console.error("DOM stability wait for best new frame finished. Extracting settings...");
         const settings = await extractFromFrame(bestNewFrame, CMP_SELECTORS, CMP_SELECTORS_MAP, cmpType);
         settings.isIframe = bestNewFrame !== page.mainFrame();
-        await Promise.allSettled([...stablePromises.values()]);
 
         return settings;
-    } else {
-        console.error("No qualifying new frame selected. Falling back to same-frame DOM diff analysis...");
-        const newState = await getFrameState(frame, stateScopeSelector);
-
-        const combinedHtmlLength = oldState.html.length + newState.html.length;
-        let addedChars = 0;
-        let removedChars = 0;
-        let totalChange = 0;
-
-        if (combinedHtmlLength > 120000) {
-            totalChange = Math.abs(newState.html.length - oldState.html.length);
-            if (newState.html.length >= oldState.html.length) {
-                addedChars = newState.html.length - oldState.html.length;
-            } else {
-                removedChars = oldState.html.length - newState.html.length;
-            }
-            console.error(`DOM diff shortcut used because combined snapshot size was ${combinedHtmlLength} chars.`);
-        } else {
-            const changes = diff.diffChars(oldState.html, newState.html);
-            addedChars = changes
-                .filter(c => c.added) //Count only newly added characters.
-                .reduce((sum, c) => sum + c.count, 0);
-            
-            removedChars = changes
-                .filter(c => c.removed)
-                .reduce((sum, c) => sum + c.count, 0);
-
-            totalChange = addedChars + removedChars;
-        }
-        
-        const addedInputs = newState.inputs - oldState.inputs;
-        const addedButtons = newState.buttons - oldState.buttons;
-
-        console.error(`DOM diff: ${addedChars} chars added, ${addedInputs} inputs added.`);
-        console.error(`Old state: ${oldState.buttons} buttons, ${oldState.inputs} inputs.`);
-        console.error(`New state: ${newState.buttons} buttons, ${newState.inputs} inputs.`);
-
-        //TODO:Revisit heuristic quality; consider adding generic newly-rendered element counts.
-        if (totalChange > 500 || addedInputs > 0 || addedButtons >= 2) {
-            console.error(`Settings detected: ${addedChars} chars, ${addedInputs} inputs, ${addedButtons} buttons added.`);
-            console.error("Awaiting same-frame DOM stability before extraction...");
-            await waitForDOMStable(frame);
-            console.error("Same-frame DOM stability wait finished. Extracting settings...");
-            const settings = await extractFromFrame(frame, CMP_SELECTORS, CMP_SELECTORS_MAP, cmpType);
-
-            if (settings.checkboxes.length > 0 || settings.toggles.length > 0 || settings.buttons.length > 2) {
-                console.error(`Settings UI seems to be there! ${settings.checkboxes.length + settings.toggles.length} functional elements got found.`);
-                settings.isIframe = frame !== page.mainFrame();
-                await Promise.allSettled([...stablePromises.values()]);
-
-                return settings;
-            } else {
-                console.error("Settings-page seems to have nearly no input elements! A false Ppositive after the click?!");
-                await Promise.allSettled([...stablePromises.values()]);
-                
-                return null;
-            }
-        } else {
-            console.error("Settings click seems to have had no effect");
-            await Promise.allSettled([...stablePromises.values()]);
-
-            return null;
-        }
     }
+
+    console.error("No qualifying new frame selected. Falling back to same-frame DOM diff analysis...");
+    const newState = await getFrameState(frame, stateScopeSelector);
+
+    const combinedHtmlLength = oldState.html.length + newState.html.length;
+    let addedChars = 0;
+    let removedChars = 0;
+    let totalChange = 0;
+
+    if (combinedHtmlLength > 120000) {
+        totalChange = Math.abs(newState.html.length - oldState.html.length);
+        if (newState.html.length >= oldState.html.length) {
+            addedChars = newState.html.length - oldState.html.length;
+        } else {
+            removedChars = oldState.html.length - newState.html.length;
+        }
+        console.error(`DOM diff shortcut used because combined snapshot size was ${combinedHtmlLength} chars.`);
+    } else {
+        const changes = diff.diffChars(oldState.html, newState.html);
+        addedChars = changes
+            .filter(c => c.added) //Count only newly added characters.
+            .reduce((sum, c) => sum + c.count, 0);
+        
+        removedChars = changes
+            .filter(c => c.removed)
+            .reduce((sum, c) => sum + c.count, 0);
+
+        totalChange = addedChars + removedChars;
+    }
+    
+    const addedInputs = newState.inputs - oldState.inputs;
+    const addedButtons = newState.buttons - oldState.buttons;
+
+    console.error(`DOM diff: ${addedChars} chars added, ${addedInputs} inputs added.`);
+    console.error(`Old state: ${oldState.buttons} buttons, ${oldState.inputs} inputs.`);
+    console.error(`New state: ${newState.buttons} buttons, ${newState.inputs} inputs.`);
+
+    //TODO:Revisit heuristic quality; consider adding generic newly-rendered element counts.
+    if (totalChange > 500 || addedInputs > 0 || addedButtons >= 2) {
+        console.error(`Settings detected: ${addedChars} chars, ${addedInputs} inputs, ${addedButtons} buttons added.`);
+        console.error("Awaiting same-frame DOM stability before extraction...");
+        await waitForDOMStable(frame);
+        console.error("Same-frame DOM stability wait finished. Extracting settings...");
+        const settings = await extractFromFrame(frame, CMP_SELECTORS, CMP_SELECTORS_MAP, cmpType);
+
+        if (settings.checkboxes.length > 0 || settings.toggles.length > 0 || settings.buttons.length > 2) {
+            console.error(`Settings UI seems to be there! ${settings.checkboxes.length + settings.toggles.length} functional elements got found.`);
+            settings.isIframe = frame !== page.mainFrame();
+
+            return settings;
+        }
+
+        console.error("Settings-page seems to have nearly no input elements! A false Ppositive after the click?!");
+        return null;
+    }
+
+    console.error("Settings click seems to have had no effect");
+    return null;
 }
 
 module.exports = clickAndExtractSettings;
