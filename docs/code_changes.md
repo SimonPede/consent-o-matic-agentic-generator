@@ -317,3 +317,28 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   - Settings in an iframe that loads a new document, and in-page settings: identical results.
 - Behavior change: fewer wrong `settings` objects for the agent (page content or another page);
   extractions that crashed after the click now deliver the initial banner data.
+
+## C-14: Report why no settings were extracted
+- Date: 2026-12-13
+- Files: `src/tools/extract-dom/settings_extractor.js` (`SETTINGS_STATUS`, outcome objects),
+  `src/tools/extract-dom/main.js` (settings loop, debug summary).
+- Problem: `settings: null` was ambiguous for the agent: no button found, click failed, click had no
+  effect, the new view had no controls, or the settings are off-page (new tab, other page).
+- Change:
+  - `clickAndExtractSettings` returns `{ settings, status, detail? }` with status `extracted`,
+    `click_failed`, `new_tab`, `navigated_away`, `no_effect`, `no_controls` or `error`.
+  - Every frame result gets two new fields next to `settings`:
+    `settingsStatus` (`extracted`, the status of the last click, `no_candidate` if neither the regex
+    nor the LLM fallback named a button, or `not_attempted` if settings were already extracted from
+    another frame or the page was left) and `settingsAttempts` (per click: source `regex` or
+    `llm_fallback`, text, selector, status, detail; plus `{source: "llm_fallback", status: "no_suggestion"}`
+    when the LLM named no button).
+  - After `navigated_away` the LLM fallback is skipped, because the banner is no longer on the page
+    (before C-13 such a click returned the other page as settings, so no fallback ran either).
+  - The system prompt is unchanged; the field names are self-explanatory.
+- Verification (local fixture pages in WSL, stubbed LLM): in-page and iframe settings -> `extracted`;
+  hash link -> `no_effect` + `no_suggestion`; navigating link -> `navigated_away` with detail, no
+  LLM call; `target="_blank"` -> `new_tab`; invalid LLM selector -> `click_failed`. The outcomes
+  `no_controls` and `error` were not triggered by a fixture.
+- Behavior change: the agent receives two more fields per frame (a few hundred characters) and knows
+  whether the settings are off-page or simply not found.

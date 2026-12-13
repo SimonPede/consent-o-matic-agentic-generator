@@ -12,7 +12,7 @@ const waitForCmpUi = require("../../utils/wait_for_cmp_ui.js");
 //Modular Sub-Components
 const findCorrectFrame = require("./frame_matcher.js");
 const extractFromFrame = require("./frame_extractor");
-const clickAndExtractSettings = require("./settings_extractor");
+const { clickAndExtractSettings, SETTINGS_STATUS } = require("./settings_extractor");
 const findSettingsButtonViaLlm = require("./llm_fallback");
 
 const NON_SETTINGS_COMPLETION_TERMS_REGEX = /\b(save|submit|close|continue|finish|confirm|apply|accept|agree|consent|allow|okay|ok)\b/i;
@@ -331,9 +331,33 @@ async function extractStructuredDom(url) {
         }
 
         let settingsExtracted = false;
+        //Set when a settings click loaded another document in the main frame: the banner is gone,
+        //so no further click (LLM fallback, other frames) can work on this page.
+        let pageLeft = false;
 
         for (const result of results) {
-            if (!settingsExtracted) {
+            //settingsStatus/settingsAttempts tell the agent why "settings" is null (see SETTINGS_STATUS);
+            //before, null could mean "no button found", "click had no effect" or "settings are off-page".
+            result.settings = null;
+            result.settingsStatus = null;
+            result.settingsAttempts = [];
+
+            if (settingsExtracted || pageLeft) {
+                result.settingsStatus = "not_attempted";
+            } else {
+                const runSettingsAttempt = async (source, button) => {
+                    const outcome = await clickAndExtractSettings(result.frame, button, page, cmpType);
+                    result.settingsAttempts.push({
+                        source,
+                        text: button.text || "",
+                        selector: button.selector || "",
+                        status: outcome.status,
+                        ...(outcome.detail ? { detail: outcome.detail } : {})
+                    });
+                    result.settings = outcome.settings;
+                    return outcome;
+                };
+
                 const settingsMatch = selectSettingsButton(result.data.buttons);
                 const settingsButton = settingsMatch ? settingsMatch.button : null;
 
@@ -344,9 +368,12 @@ async function extractStructuredDom(url) {
                 let shouldTryLlmFallback = false;
 
                 if (settingsButton) {
-                    result.settings = await clickAndExtractSettings(result.frame, settingsButton, page, cmpType);
-                    if (!result.settings) {
-                        console.error(`Regex click had no effect in frame ${result.frame.url()}, trying LLM fallback...`);
+                    const outcome = await runSettingsAttempt("regex", settingsButton);
+                    if (outcome.status === SETTINGS_STATUS.NAVIGATED_AWAY) {
+                        pageLeft = true;
+                        console.error("Regex click left the page, LLM fallback skipped (the banner is no longer on the page).");
+                    } else if (!outcome.settings) {
+                        console.error(`Regex click gave no settings (${outcome.status}) in frame ${result.frame.url()}, trying LLM fallback...`);
                         shouldTryLlmFallback = true;
                     }
                 } else {
@@ -359,18 +386,23 @@ async function extractStructuredDom(url) {
                     const llmSettingsButton = await findSettingsButtonViaLlm(llmFallbackHtml);
 
                     if (llmSettingsButton) {
-                        result.settings = await clickAndExtractSettings(result.frame, llmSettingsButton, page, cmpType);
+                        const outcome = await runSettingsAttempt("llm_fallback", llmSettingsButton);
+                        if (outcome.status === SETTINGS_STATUS.NAVIGATED_AWAY) {
+                            pageLeft = true;
+                        }
                     } else {
-                        result.settings = null;
+                        result.settingsAttempts.push({ source: "llm_fallback", status: "no_suggestion" });
                     }
                 }
 
                 if (result.settings) {
                     settingsExtracted = true;
+                    result.settingsStatus = SETTINGS_STATUS.EXTRACTED;
+                } else {
+                    //status of the last click; "no_candidate" if neither the regex nor the LLM named a button
+                    const clickAttempts = result.settingsAttempts.filter(attempt => attempt.status !== "no_suggestion");
+                    result.settingsStatus = clickAttempts.length > 0 ? clickAttempts[clickAttempts.length - 1].status : "no_candidate";
                 }
-                
-            } else {
-                result.settings = null;
             }
 
             //frame object needs to be deleted as it is very large and only necessary for clicking the settings-button
@@ -428,6 +460,8 @@ function printExtractionSummary(results) {
         for (const tgl of result.data.toggles) {
             console.error(`      "${tgl.text}" | aria-checked: ${tgl.ariaChecked} --> selector: ${tgl.selector}`);
         }
+
+        console.error(`\n   Settings status: ${result.settingsStatus} | attempts: ${JSON.stringify(result.settingsAttempts)}`);
 
         if (result.settings) {
             console.error(`\n   Settings page extracted (isIframe: ${result.settings.isIframe}):`);

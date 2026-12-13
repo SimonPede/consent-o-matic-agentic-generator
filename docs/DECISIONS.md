@@ -449,6 +449,8 @@ Context (thesis, primary sample, n = 100, Kimi K2.6):
   receives different `settings` data on some sites; this is an additional difference to the thesis runs.
 - Update 2026-12-13 (C-13): extract-dom no longer returns the page itself or another page as
   settings, and keeps the banner data when the settings click fails.
+- Update 2026-12-13 (C-14): the extraction output has two new fields per frame (`settingsStatus`,
+  `settingsAttempts`), so the agent's input format differs from the thesis runs.
 
 ## O-10: Symmetric manual verification by design
 - Status: deferred to the evaluation phase (still open).

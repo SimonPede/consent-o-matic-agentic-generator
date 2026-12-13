@@ -8,6 +8,17 @@ const CMP_SELECTORS = Object.keys(CMP_SELECTORS_MAP);
 const { frameWordCounter, calculateFrameScore } = require("./element_scorer");
 const extractFromFrame = require("./frame_extractor");
 
+//Outcome of a settings click, reported to the agent as settingsStatus / settingsAttempts (main.js).
+const SETTINGS_STATUS = Object.freeze({
+    EXTRACTED: "extracted",           //settings view found and extracted
+    CLICK_FAILED: "click_failed",     //button not found or not clickable
+    NEW_TAB: "new_tab",               //click opened a new tab/window (settings are off-page)
+    NAVIGATED_AWAY: "navigated_away", //click loaded another document in the main frame (settings are off-page)
+    NO_EFFECT: "no_effect",           //no meaningful DOM change after the click
+    NO_CONTROLS: "no_controls",       //DOM changed, but the new view has almost no controls
+    ERROR: "error",                   //error during the click or the analysis
+});
+
 /**
  * Captures the interactive frame state for pre/post-click DOM comparison.
  * Called before and after clicking a settings button in clickAndExtractSettings().
@@ -199,16 +210,17 @@ function stripUrlFragment(url) {
  * @param {Page} page - Puppeteer page instance
  * @param {Page[]} popups - pages opened by the click (Puppeteer "popup" events)
  * @param {string} mainUrlBefore - main frame URL before the click, without fragment
- * @returns {string|null} - human-readable reason, or null if the click stayed on the page
+ * @returns {{ status: string, detail: string }|null} - "new_tab" or "navigated_away" with a
+ *   human-readable detail, or null if the click stayed on the page
  */
 function detectOffPageSettings(page, popups, mainUrlBefore) {
     if (popups.length > 0) {
-        return `new tab opened: ${popups.map(popup => popup.url()).join(", ")}`;
+        return { status: "new_tab", detail: `new tab opened: ${popups.map(popup => popup.url()).join(", ")}` };
     }
 
     const mainUrlNow = stripUrlFragment(page.mainFrame().url());
     if (mainUrlNow !== mainUrlBefore) {
-        return `main frame navigated: ${mainUrlBefore} -> ${mainUrlNow}`;
+        return { status: "navigated_away", detail: `main frame navigated: ${mainUrlBefore} -> ${mainUrlNow}` };
     }
 
     return null;
@@ -349,18 +361,22 @@ async function clickSettingsButton(frame, selector, textToMatch) {
  * 3. Puppeteer fallback via `frame.click()` if JS traversal fails.
  * 
  * After clicking, these outcomes are handled:
- * 1. The click leads off the page (new tab, or the main frame loads another document): return null.
+ * 1. The click leads off the page (new tab, or the main frame loads another document): no settings.
  * 2. New iframe(s) appear or an iframe loads another document: scored via calculateFrameScore();
  *    best candidate is extracted. The main frame is never a candidate.
  * 3. Same frame changes significantly: extract from current frame if functional controls exist.
- * 4. No meaningful change: return null.
- * An error during the click or the analysis returns null instead of aborting the whole extraction.
+ * 4. No meaningful change: no settings.
+ * An error during the click or the analysis returns no settings instead of aborting the whole extraction.
+ *
+ * The outcome status tells the agent why no settings were extracted (see SETTINGS_STATUS):
+ * "extracted", "click_failed", "new_tab", "navigated_away", "no_effect", "no_controls" or "error".
  * 
  * @param {Frame} frame - Puppeteer frame containing the settings button
  * @param {{ selector: string, text?: string }} settingsButton - Button descriptor from regex or LLM (`>>>` supported)
  * @param {Page} page - Puppeteer page instance (needed to detect new frames)
  * @param {string|null} cmpType - detected CMP name, propagated to extraction result
- * @returns {Object|null} - extracted settings DOM object, or null if click had no effect
+ * @returns {Promise<{ settings: Object|null, status: string, detail?: string }>} - extracted settings DOM
+ *   object (or null) and the outcome status
  */
 async function clickAndExtractSettings(frame, settingsButton, page, cmpType) {
     //CMP clicks may either mutate the current frame or spawn a new iframe.
@@ -396,16 +412,16 @@ async function clickAndExtractSettings(frame, settingsButton, page, cmpType) {
 
         const clicked = await clickSettingsButton(frame, selector, textToMatch);
         if (!clicked) {
-            return null;
+            return { settings: null, status: SETTINGS_STATUS.CLICK_FAILED };
         }
 
         console.error("Waiting 3000ms after settings click before frame/diff inspection...");
         await new Promise(resolve => setTimeout(resolve, 3000));
 
-        const offPageReason = detectOffPageSettings(page, popups, mainUrlBefore);
-        if (offPageReason) {
-            console.error(`Settings click led off the page (${offPageReason}). No settings extracted.`);
-            return null;
+        const offPage = detectOffPageSettings(page, popups, mainUrlBefore);
+        if (offPage) {
+            console.error(`Settings click led off the page (${offPage.detail}). No settings extracted.`);
+            return { settings: null, status: offPage.status, detail: offPage.detail };
         }
 
         return await extractSettingsAfterClick(frame, page, cmpType, oldState, stateScopeSelector, framesBefore);
@@ -413,9 +429,12 @@ async function clickAndExtractSettings(frame, settingsButton, page, cmpType) {
         //The page may still change after the click (late navigation, removed iframes).
         //Before, such an error aborted the whole extraction (main.js catch, no DOM data at all);
         //now only the settings extraction is given up and the initial banner data is kept.
-        const offPageReason = detectOffPageSettings(page, popups, mainUrlBefore);
-        console.error(`Settings click/analysis failed${offPageReason ? ` (${offPageReason})` : ""}: ${err.message}`);
-        return null;
+        const offPage = detectOffPageSettings(page, popups, mainUrlBefore);
+        console.error(`Settings click/analysis failed${offPage ? ` (${offPage.detail})` : ""}: ${err.message}`);
+        if (offPage) {
+            return { settings: null, status: offPage.status, detail: offPage.detail };
+        }
+        return { settings: null, status: SETTINGS_STATUS.ERROR, detail: err.message };
     } finally {
         page.off("popup", onPopup);
         for (const popup of popups) {
@@ -433,7 +452,7 @@ async function clickAndExtractSettings(frame, settingsButton, page, cmpType) {
  * @param {{ inputs: number, buttons: number, html: string }} oldState - getFrameState() before the click
  * @param {string|null} stateScopeSelector - scope used for oldState
  * @param {Map<Frame, string>} framesBefore - frames before the click --> URL without fragment
- * @returns {Object|null} - extracted settings DOM object, or null if the click had no effect
+ * @returns {Promise<{ settings: Object|null, status: string }>}
  */
 async function extractSettingsAfterClick(frame, page, cmpType, oldState, stateScopeSelector, framesBefore) {
     console.error("Post-click wait finished. Collecting new frames...");
@@ -500,7 +519,7 @@ async function selectAndExtractSettings(frame, page, cmpType, oldState, stateSco
         const settings = await extractFromFrame(bestNewFrame, CMP_SELECTORS, CMP_SELECTORS_MAP, cmpType);
         settings.isIframe = bestNewFrame !== page.mainFrame();
 
-        return settings;
+        return { settings, status: SETTINGS_STATUS.EXTRACTED };
     }
 
     console.error("No qualifying new frame selected. Falling back to same-frame DOM diff analysis...");
@@ -551,15 +570,15 @@ async function selectAndExtractSettings(frame, page, cmpType, oldState, stateSco
             console.error(`Settings UI seems to be there! ${settings.checkboxes.length + settings.toggles.length} functional elements got found.`);
             settings.isIframe = frame !== page.mainFrame();
 
-            return settings;
+            return { settings, status: SETTINGS_STATUS.EXTRACTED };
         }
 
         console.error("Settings-page seems to have nearly no input elements! A false Ppositive after the click?!");
-        return null;
+        return { settings: null, status: SETTINGS_STATUS.NO_CONTROLS };
     }
 
     console.error("Settings click seems to have had no effect");
-    return null;
+    return { settings: null, status: SETTINGS_STATUS.NO_EFFECT };
 }
 
-module.exports = clickAndExtractSettings;
+module.exports = { clickAndExtractSettings, SETTINGS_STATUS };
