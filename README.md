@@ -2,7 +2,7 @@
 
 An LLM-based agentic system designed to autonomously generate JSON rules for the [Consent-O-Matic](https://github.com/cavi-au/Consent-O-Matic) browser extension.
 
-> **Status:** This project is under active development as part of a Bachelor's thesis (April–September 2026).
+> **Status:** This project was under active development as part of a Bachelor's thesis (April–September 2026). Development will continue.
 
 ## Overview
 
@@ -207,7 +207,7 @@ Note on Terminal Output: Currently, running the system via Docker may truncate o
 
 ## Acknowledgements
 
-This project is developed in cooperation with the the Centre for Advanced Visualisation and Interaction (CAVI) team at Aarhus University 
+This project is developed in cooperation with the Centre for Advanced Visualisation and Interaction (CAVI) team at Aarhus University 
 and supervised by Thomas Franklin Cory at the Service-centric Networking (SNET) research 
 group, TU Berlin.
 
