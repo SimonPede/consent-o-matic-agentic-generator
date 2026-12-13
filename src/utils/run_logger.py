@@ -106,8 +106,12 @@ def log_run(
     url = state.get("url", "unknown")
     test_result = state.get("last_test_result") or {}
     settings_extracted = state.get("settings_extracted", False)
-    screenshot_info = state.get("screenshot_info") or {}
-    vision_banner_dismissed = screenshot_info.get("bannerDismissed")
+    #Only the vision check of the latest test's audit screenshot counts as a dismissal signal. screenshot_info
+    #(analyze_screenshot) shows the INITIAL page and reports bannerDismissed=true whenever no banner is visible there.
+    audit_vision_info = state.get("audit_vision_info")
+    if not isinstance(audit_vision_info, dict):
+        audit_vision_info = {}
+    vision_banner_dismissed = audit_vision_info.get("bannerDismissed")
     
     banner_status = test_result.get("bannerStatus", {})
     baseline = banner_status.get("baseline", {})

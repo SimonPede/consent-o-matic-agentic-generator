@@ -19,7 +19,8 @@ class AgentState(TypedDict):
     current_rule_draft: str
     last_test_result: dict | None
     test_rule_count: int
-    screenshot_info: dict | None
+    screenshot_info: dict | None   #vision result of analyze_screenshot (initial page load only)
+    audit_vision_info: dict | None #vision check of the latest test_rule audit screenshot (None if that test had none)
     analyze_screenshot_count: int
     error_history: Annotated[list[str], operator.add]
     last_error: str

@@ -68,14 +68,18 @@ def tool_node(state: dict) -> dict:
             try:
                 parsed_test_results = json.loads(tool_observation)
                 actual_error = parsed_test_results.get("error") or ""
-                
+
+                #The post-test vision check is stored separately from analyze_screenshot (screenshot_info),
+                #and reset for every test, so it always belongs to the latest test (used by auto_success_with_vision).
+                state_updates["audit_vision_info"] = None
+
                 if (parsed_test_results.get("auditScreenshot")):
                     print("Audit screenshot found! Invoking Vision Model...")
                     
                     vision_result = call_vision(parsed_test_results["auditScreenshot"])
                     print(f"Vision result: {vision_result}")
                 
-                    state_updates["screenshot_info"] = vision_result
+                    state_updates["audit_vision_info"] = vision_result
                 
                     banner_still_visible_heuristic = parsed_test_results.get("bannerStatus", {}).get("audit", {}).get("heuristicBannerFound")
                         

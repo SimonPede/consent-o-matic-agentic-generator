@@ -144,3 +144,30 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
 - Behavior change: only for requests that take longer than the limits. A timed-out main LLM call
   raises an exception that ends the run (logged by `run_single`, see bug B6); a timed-out vision
   call returns an error to the agent. Normal answers are unaffected.
+
+## C-07: auto_success_with_vision only uses the vision check of the latest test
+- Date: 2026-12-13
+- Files: `src/agent/state.py`, `src/agent/graph.py` (`tool_node`), `src/utils/run_logger.py`,
+  `batch_runner.py`, `main.py` (initial state).
+- Problem: two different vision results shared the state field `screenshot_info`:
+  the post-test check of a `test_rule` audit screenshot (page AFTER the rule ran) and the
+  `analyze_screenshot` tool (fresh page load, INITIAL state). `log_run` read
+  `screenshot_info.bannerDismissed` for `auto_success_with_vision`. If `analyze_screenshot` ran last
+  and no banner was visible on the fresh load (late rendering, block page), its prompt returns
+  `bannerDismissed: true`, and a run whose banner was still visible after the test counted as a
+  success with vision. In addition, a test without audit screenshot (detector failure, screenshot
+  error) left the vision result of an earlier test in place.
+- Change: new state field `audit_vision_info` holds only the post-test vision check; `tool_node`
+  resets it to `None` for every `test_rule` result and sets it when the test produced an audit
+  screenshot. `screenshot_info` now only holds the `analyze_screenshot` result. `log_run` derives
+  `vision_banner_dismissed` from `audit_vision_info` and ignores it if it is not a dict (bug B10:
+  a non-object JSON answer of the vision model would otherwise crash `.get()`).
+- Verification (WSL, no LLM, stubbed tools and vision): `tool_node` sets `audit_vision_info` for a
+  test with audit screenshot and resets it to `None` for a test without; `log_run` with
+  heuristic "banner still visible", post-test vision "still visible" and a stale
+  `analyze_screenshot` result "dismissed" gave `auto_success_with_vision` True before and False
+  after the change; with post-test vision "dismissed" it is True in both versions.
+- Behavior change: the agent's decisions are unchanged (the vision message sent to the LLM after a
+  test is the same). `auto_success_with_vision` can only become stricter: runs that counted as
+  successes through a stale initial-page analysis no longer do. Thesis values of this metric may
+  contain such false positives.

@@ -43,6 +43,7 @@ def main() -> None:
         "cmp_type": "",
         "settings_extracted": False,
         "screenshot_info": None,
+        "audit_vision_info": None,
         "current_rule_draft": "",
         "last_test_result": None,
         "test_rule_count": 0,

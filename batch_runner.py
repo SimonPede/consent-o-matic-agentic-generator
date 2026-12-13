@@ -169,6 +169,7 @@ def run_single(agent, url: str, thread_id: str, timeout_seconds: int) -> None:
         "cmp_type": "UNDETECTED",
         "settings_extracted": False,
         "screenshot_info": None,
+        "audit_vision_info": None,
         "current_rule_draft": "",
         "last_test_result": None,
         "error_history": [],
