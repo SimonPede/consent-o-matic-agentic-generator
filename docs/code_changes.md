@@ -171,3 +171,24 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   test is the same). `auto_success_with_vision` can only become stricter: runs that counted as
   successes through a stale initial-page analysis no longer do. Thesis values of this metric may
   contain such false positives.
+
+## C-08: Log whether the final rule is the tested rule
+- Date: 2026-12-13
+- File: `src/utils/run_logger.py`.
+- Problem: `auto_success` is computed from `last_test_result`, the test of `current_rule_draft` (the
+  last rule passed to `test_rule`). The prompt requires the model to output the tested rule, but
+  nothing enforces it: if the model changes the rule after its last test and outputs a different
+  `<rule>`, the run is logged as a success for a rule that was never tested in this form.
+- Change: new column `final_rule_tested` in the run JSON and in `evaluation_summary.csv` (after
+  `auto_success_with_vision`): True if the final rule equals the last tested draft (compared as
+  parsed JSON, so key order and whitespace do not matter), False if it differs or the draft is not
+  valid JSON, empty if there is no final rule. `auto_success` itself is unchanged, so the metric
+  stays comparable with the thesis; the evaluation can filter on the new column.
+- Verification (WSL, no LLM): `log_run` with a successful test gave `final_rule_tested` True for
+  an identical rule with different key order and spacing, False for a rule changed after the test
+  (while `auto_success` was True), empty without a final rule, False for an invalid draft.
+  Applied to the thesis run logs (`data/results/*/logs/runs`, read only): 6 of 52 Kimi successes,
+  1 of 31 Gemma 31B and 5 of 19 Gemma 26B successes had a final rule that differs from the last
+  tested draft. The Kimi cases include usercentrics.com, the known false positive of the thesis,
+  and theconversation.com (accept-only banner in the test set v2 screening).
+- Behavior change: none for the agent; one additional log column.

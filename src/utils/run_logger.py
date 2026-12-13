@@ -45,6 +45,28 @@ def parse_abort_reason(abort_reason: str) -> tuple[str, str]:
     abort_code, abort_explanation = abort_reason.split(":", 1)
     return abort_code.strip(), abort_explanation.strip()
 
+def _is_final_rule_tested(final_rule, current_rule_draft) -> bool | None:
+    """Checks whether the final <rule> is the rule that was tested last.
+
+    auto_success is computed from last_test_result, i.e. the test of current_rule_draft (the last rule
+    passed to test_rule). If the model changes the rule after that test and outputs a different <rule>,
+    the logged success belongs to a rule that was never tested in this form.
+
+    Returns:
+        True if the final rule equals the last tested draft (compared as parsed JSON, so key order and
+        whitespace do not matter), False if it differs or the draft is not valid JSON, None if there
+        is no final rule.
+    """
+    if final_rule is None:
+        return None
+    draft = current_rule_draft
+    if isinstance(draft, str):
+        try:
+            draft = json.loads(draft)
+        except (json.JSONDecodeError, TypeError):
+            return False
+    return draft == final_rule
+
 def _derive_auto_success_failure_reasons(
     test_result: dict,
     final_test_error: str,
@@ -160,6 +182,9 @@ def log_run(
         and state.get("final_result") is not None
         and (banner_dismissed or vision_banner_dismissed == True)
     )
+    #Logged only, auto_success itself is unchanged: False marks a success whose final rule was not the tested one.
+    final_rule_tested = _is_final_rule_tested(final_rule, state.get("current_rule_draft", ""))
+
     auto_success_failure_reasons = []
     if not auto_success:
         auto_success_failure_reasons = _derive_auto_success_failure_reasons(
@@ -227,6 +252,7 @@ def log_run(
         "few_shot_config": few_shot_config,
         "auto_success": auto_success,
         "auto_success_with_vision": auto_success_with_vision,
+        "final_rule_tested": final_rule_tested,
         "auto_success_failure_reasons": auto_success_failure_reasons,
         "aborted_max_resumes": aborted_max_resumes, #only set when using the `batch_runner.py`
         "overall_timeout_seconds": overall_timeout_seconds, #only set when using the `batch_runner.py`
@@ -279,6 +305,7 @@ def log_run(
         "few_shot_config",
         "auto_success",
         "auto_success_with_vision",
+        "final_rule_tested",
         "aborted_max_resumes",
         "overall_timeout_seconds",
         "strategy_type",
@@ -316,6 +343,7 @@ def log_run(
         log_entry["few_shot_config"],
         log_entry["auto_success"],
         log_entry["auto_success_with_vision"],
+        log_entry["final_rule_tested"],
         log_entry["aborted_max_resumes"],
         log_entry["overall_timeout_seconds"],
         log_entry["strategy_type"],
