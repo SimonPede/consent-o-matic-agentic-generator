@@ -92,3 +92,31 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   For a non-JSON vision answer the error text in the tool message and in `last_error` changes
   from "Screenshot tool returned invalid JSON: ..." (set by `tool_node`) to "Vision response was
   not valid JSON: ...". Valid answers are unchanged.
+
+## C-05: Parse a final answer on the last budgeted LLM call
+- Date: 2026-12-13
+- Files: `src/agent/routing.py`, `src/agent/graph.py` (one added edge target).
+- Problem: `route_after_llm` checked the LLM-call budget (20, +5 per human review) before it looked
+  at the answer. A `<rule>` or `<abort>` given exactly on the last budgeted call was never passed to
+  `rule_output_node`; the run went to human review instead, `human_review_count` increased, and the
+  model had to repeat its answer after the review.
+- Change:
+  - `route_after_llm`: an answer without tool calls always goes to `rule_output_node` first; the
+    budget check now only applies to answers with tool calls (unchanged for those).
+  - `route_after_rule`: if no rule/abort was found and the budget is used up, the run goes to
+    `human_review_node` (new edge target in `graph.py`); otherwise back to `llm_node` as before.
+    This keeps the budget enforced for a model that keeps answering without tool calls and
+    without a valid rule, which would otherwise loop `llm_node` --> `rule_output_node` --> `llm_node`.
+  - The budget formula moved into `llm_call_budget()` (same values).
+- Verification (WSL, no LLM, no browser): the graph wiring of `graph.py` was rebuilt with the real
+  `rule_output_node`, `human_review_node` and routing functions, and a scripted fake LLM:
+  | Scenario | Old routing | New routing |
+  |---|---|---|
+  | tool calls on calls 1-19, `<rule>` on call 20 | rule ignored, human review | rule accepted, END after 20 calls |
+  | never a tool call, never a valid rule | human review after 20 calls | human review after 20 calls (no loop) |
+  | `<rule>` on call 5 | rule accepted | rule accepted |
+  The compiled real `workflow` has the edges rule_output_node --> END / human_review_node / llm_node.
+- Behavior change: runs that give their final answer on the last budgeted call now end with that
+  answer instead of a human review. This lowers `human_review_count` for such runs; the thesis
+  numbers ("13/100 runs reached human review") are not directly comparable. Answers with tool calls
+  on the last budgeted call still go to human review (their tool calls stay unanswered, as before).

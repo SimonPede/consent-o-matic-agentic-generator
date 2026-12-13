@@ -150,5 +150,5 @@ workflow.add_edge("human_review_node", "llm_node")
 workflow.add_conditional_edges(
     "rule_output_node",
     route_after_rule,
-    ["llm_node", END]
+    ["llm_node", "human_review_node", END]
 )
