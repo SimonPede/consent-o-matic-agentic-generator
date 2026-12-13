@@ -171,6 +171,11 @@ def extraction_node(state: AgentState) -> dict:
         return {
             "last_error": timeout_stderr,
             "extraction_duration_seconds": extract_duration_seconds,
+            #Tell the LLM that extraction failed; before, it only received the task without any DOM data.
+            "messages": [HumanMessage(content=(
+                f"DOM extraction failed: the extraction script timed out after {extract_timeout_seconds}s. "
+                "No structured DOM data is available for this page."
+            ))],
         }
 
     extract_duration_seconds = round(time.perf_counter() - extract_start_time, 2)
@@ -204,6 +209,11 @@ def extraction_node(state: AgentState) -> dict:
         return {
             "last_error": concise_error or result.stderr,
             "extraction_duration_seconds": extract_duration_seconds,
+            #Tell the LLM that extraction failed; before, it only received the task without any DOM data.
+            "messages": [HumanMessage(content=(
+                f"DOM extraction failed (exit code {result.returncode}): {concise_error or 'no error message'}. "
+                "No structured DOM data is available for this page."
+            ))],
         }
 
     if parse_error:

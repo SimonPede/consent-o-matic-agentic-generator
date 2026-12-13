@@ -227,3 +227,19 @@ metrics changes. Methodological decisions stay in `docs/DECISIONS.md`.
   and the failure reason `exception`.
 - Behavior change: none for the agent; exception runs are logged with their real state. The
   `last_error` text of such runs has the new prefix.
+
+## C-11: Tell the LLM when the DOM extraction failed
+- Date: 2026-12-13
+- File: `src/agent/nodes.py` (`extraction_node`).
+- Problem: on an extraction timeout (450 s) or a non-zero exit code, `extraction_node` only set
+  `last_error`; no message was added. The LLM then started with the bare task ("Generate a
+  Consent-O-Matic rule for: <url>") and no hint that the extraction had failed, so it worked
+  without DOM data and without knowing why (thesis: tumblr.com, extraction timeout). The empty-result
+  and invalid-JSON paths already sent such a message.
+- Change: both failure paths add a `HumanMessage` stating the failure and its cause (timeout, or exit
+  code plus the concise stderr error) and that no structured DOM data is available. The text is
+  factual and gives no instruction, like the existing empty-result message.
+- Verification (WSL, no LLM, stubbed script runner): for a timeout and for exit code 1 the previous
+  `extraction_node` returned no message; the new one returns the failure message.
+- Behavior change: the agent's input changes in these two failure cases only; the model now knows
+  that the extraction failed and can, for example, use `analyze_screenshot` or abort.
